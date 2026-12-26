@@ -1,0 +1,8 @@
+#!/bin/sh
+mount -t devtmpfs none /dev
+mount -t proc none /proc
+mount -t sysfs none /sys
+hostname sbc3
+echo
+echo "Linux $(uname -r) on the $(sed -n "s,^Model:[[:space:]]*,,p" /proc/hardware)"
+echo
