@@ -9,6 +9,18 @@ config MACKEREL
 	select LEGACY_TIMER_TICK
 	default y
 
+config SBC3
+	bool "Mega-Micros SBC-3 board"
+	depends on MMU && !MACKEREL
+	select LEGACY_TIMER_TICK
+	help
+	  Support for the Mega-Micros SBC-3, a 68030 single-board computer
+	  with an XR68C681 DUART, a 68230 PI/T and a CompactFlash socket.
+
+	  It's started by Mega-DOS's "linux" command, which passes it the
+	  bootinfo. It can't be in the same kernel as the Mackerel-30, whose
+	  startup code writes its own bootinfo over that.
+
 config MACKEREL10
 	bool "Mackerel-10 board (68010, NOMMU)"
 	depends on M68000

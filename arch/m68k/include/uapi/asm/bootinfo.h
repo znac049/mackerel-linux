@@ -92,6 +92,7 @@ struct mem_info {
 #define MACH_M5441X		13
 #define MACH_VIRT		14
 #define MACH_MACKEREL		15
+#define MACH_SBC3		16	/* unofficial, as is Mackerel's */
 
     /*
      *  CPU, FPU and MMU types (BI_CPUTYPE, BI_FPUTYPE, BI_MMUTYPE)

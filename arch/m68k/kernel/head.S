@@ -261,6 +261,9 @@
 #include <asm/bootinfo-virt.h>
 #include <asm/bootinfo-vme.h>
 #include <asm/setup.h>
+#ifdef CONFIG_SBC3
+#  include <asm/sbc3.h>
+#endif
 #include <asm/entry.h>
 #include <asm/page.h>
 #include <asm/asm-offsets.h>
@@ -532,6 +535,7 @@ func_define	putn,1
 #define is_not_q40(lab) cmpl &MACH_Q40,%pc@(m68k_machtype); jne lab
 #define is_not_sun3x(lab) cmpl &MACH_SUN3X,%pc@(m68k_machtype); jne lab
 #define is_not_mackerel(lab) cmpl &MACH_MACKEREL,%pc@(m68k_machtype); jne lab
+#define is_not_sbc3(lab) cmpl &MACH_SBC3,%pc@(m68k_machtype); jne lab
 #define is_not_virt(lab) cmpl &MACH_VIRT,%pc@(m68k_machtype); jne lab
 
 #define hasnt_leds(lab) cmpl &MACH_HP300,%pc@(m68k_machtype); \
@@ -958,6 +962,19 @@ L(nocon):
 
 	jbra	L(mmu_init_done)
 L(notmackerel):
+#endif
+
+#ifdef CONFIG_SBC3
+	is_not_sbc3(L(not_sbc3))
+
+	/*
+	 * The devices are in the same 16 MB as RAM and ROM, so a transparent
+	 * translation register can't map them. Use the page tables, uncached.
+	 */
+	mmu_map		#SBC3_IO_VIRT,#SBC3_IO_PHYS,#SBC3_IO_SIZE,#_PAGE_NOCACHE030
+
+	jbra	L(mmu_init_done)
+L(not_sbc3):
 #endif
 
 #ifdef CONFIG_AMIGA
@@ -3240,6 +3257,27 @@ func_start	serial_putc,%d0/%d1/%a0/%a1
 1:	btst	#2,0xF0000013		| wait for TXRDY (bit 2 of Port B SR)
 	beq	1b
 	moveb	%d0,0xF0000017		| write char to Port B THR
+	jbra	L(serial_putc_done)
+2:
+#endif
+
+#ifdef CONFIG_SBC3
+	is_not_sbc3(2f)
+	/*
+	 * DUART channel A, as the boot loader left it. Its address depends on
+	 * whether the MMU is on yet (the top bit of TC).
+	 */
+	lea	SBC3_DUART_PHYS,%a1
+	subql	#4,%sp
+	.chip	68030
+	pmove	%tc,%sp@
+	.chip	68k
+	tstl	%sp@+
+	jpl	1f
+	lea	SBC3_DUART_VIRT,%a1
+1:	btst	#2,%a1@(0x03)		| SRA: TXRDY
+	jeq	1b
+	moveb	%d0,%a1@(0x07)		| THRA
 	jbra	L(serial_putc_done)
 2:
 #endif

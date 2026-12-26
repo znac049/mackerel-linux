@@ -329,6 +329,11 @@ void __init setup_arch(char **cmdline_p)
 		config_mackerel();
 		break;
 #endif
+#ifdef CONFIG_SBC3
+	case MACH_SBC3:
+		config_sbc3();
+		break;
+#endif
 #ifdef CONFIG_VIRT
 	case MACH_VIRT:
 		config_virt();

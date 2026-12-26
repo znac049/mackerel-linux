@@ -2,7 +2,8 @@
 /*
  * Serial driver for the Exar XR68C681 DUART.
  *
- * Port B → ttyXR0 (system console), Port A → ttyXR1.
+ * Port B → ttyXR0 (system console), Port A → ttyXR1, on the Mackerel boards.
+ * The Mega-Micros SBC-3 has them the other way round.
  * Baud rate, data bits, parity, and stop bits are programmable via set_termios.
  * Supports normal BRG rates up to 38400 and extended BRG rates up to 115200
  * (XR68C681-specific extended mode; uses CR commands 0x80/0xA0 to enable).
@@ -23,8 +24,38 @@
 #ifdef CONFIG_SERIAL_XR68C681_CONSOLE
 #include <linux/console.h>
 #endif
+#include <linux/delay.h>
 
+#ifdef CONFIG_SBC3
+#include <asm/sbc3.h>
+
+#define DUART1_BASE	SBC3_DUART_VIRT
+#define DUART1_SRA	(DUART1_BASE + 0x03)
+#define DUART1_RBA	(DUART1_BASE + 0x07)
+#define DUART1_ACR	(DUART1_BASE + 0x09)
+#define DUART1_ISR	(DUART1_BASE + 0x0b)
+#define DUART1_IMR	(DUART1_BASE + 0x0b)
+#define DUART1_SRB	(DUART1_BASE + 0x13)
+#define DUART1_RBB	(DUART1_BASE + 0x17)
+#define DUART1_IVR	(DUART1_BASE + 0x19)
+#define DUART_IMR_RESERVED	0
+#define DUART_ACR_RESERVED	0
+
+#define XR_VECTOR		SBC3_DUART_VECTOR
+#define XR_CONSOLE_PORT_A	1
+/* X1 is 7.3728 MHz, so every rate is twice what the table says */
+#define XR_CLOCK_MULT		2
+#define XR_DEFAULT_BAUD		230400
+#define XR_DEFAULT_CBAUD	B230400
+#else
 #include <asm/mackerel.h>
+
+#define XR_VECTOR		(0x40 + IRQ_NUM_DUART)
+#define XR_CONSOLE_PORT_A	0
+#define XR_CLOCK_MULT		1
+#define XR_DEFAULT_BAUD		115200
+#define XR_DEFAULT_CBAUD	B115200
+#endif
 
 #define XR_NAME     "uart-xr68c681"
 #define XR_NR_PORTS 2
@@ -98,6 +129,7 @@ static const struct xr_baud xr_baud_table[] = {
 	{   7200, 1, 0xA, false },
 	{   9600, 0, 0xB, false },
 	{  19200, 2, 0xC, false },
+	{  28800, 0, 0x6, true },
 	{  38400, 1, 0xC, false },
 	{  57600, 0, 0x7, true },
 	{ 115200, 0, 0x8, true },
@@ -139,6 +171,12 @@ static inline void xr_writeb(unsigned long reg, u8 val)
 static void xr_port_program(struct xr_port *xp, u8 mr1, u8 mr2, u8 csr,
 			    bool extended)
 {
+	int i;
+
+	/* Let what's been written go out at the old rate (3 chars at 1200 baud) */
+	for (i = 0; i < 2500 && !(xr_readb(xp->reg_sr) & XR_SR_TXEMT); i++)
+		udelay(10);
+
 	xr_writeb(xp->reg_cr, XR_CR_DISABLE_TXRX);
 	xr_writeb(xp->reg_cr, XR_CR_RESET_MR);
 	xr_writeb(xp->reg_mr, mr1);
@@ -216,12 +254,13 @@ static void xr_set_termios(struct uart_port *port, struct ktermios *termios,
 
 	mr2 = (termios->c_cflag & CSTOPB) ? XR_MR2_2STOP : XR_MR2_1STOP;
 
-	baud = uart_get_baud_rate(port, termios, old, 50, 115200);
+	baud = uart_get_baud_rate(port, termios, old, 50 * XR_CLOCK_MULT,
+				  115200 * XR_CLOCK_MULT);
 
 	for (i = ARRAY_SIZE(xr_baud_table) - 1; i >= 0; i--) {
-		if (baud >= xr_baud_table[i].baud) {
+		if (baud >= xr_baud_table[i].baud * XR_CLOCK_MULT) {
 			csr = xr_baud_table[i].csr;
-			baud = xr_baud_table[i].baud;
+			baud = xr_baud_table[i].baud * XR_CLOCK_MULT;
 			extended = xr_baud_table[i].extended;
 			if (xr_baud_table[i].set == 2)
 				acr_shadow |= XR_ACR_BRG_SET2;
@@ -347,7 +386,7 @@ static void xr_console_write(struct console *co, const char *s, unsigned int cou
 static int xr_console_setup(struct console *co, char *options)
 {
 	struct uart_port *port;
-	int baud = 115200, parity = 'n', bits = 8, flow = 'n';
+	int baud = XR_DEFAULT_BAUD, parity = 'n', bits = 8, flow = 'n';
 
 	if (co->index < 0 || co->index >= XR_NR_PORTS)
 		co->index = 0;
@@ -396,13 +435,13 @@ struct uart_driver xr_uart_driver = {
 
 /*
  * Register layout (all offsets from DUART1_BASE, byte-wide access):
- *   Port B: MR=+0x11, SR/CSR=+0x13, CR=+0x15, RB/TB=+0x17  → ttyXR0 (console)
- *   Port A: MR=+0x01, SR/CSR=+0x03, CR=+0x05, RB/TB=+0x07  → ttyXR1
+ *   Port B: MR=+0x11, SR/CSR=+0x13, CR=+0x15, RB/TB=+0x17
+ *   Port A: MR=+0x01, SR/CSR=+0x03, CR=+0x05, RB/TB=+0x07
  */
 static void xr_init_port(struct xr_port *xp, int index, unsigned long base)
 {
-	if (index == 0) {
-		/* Port B: ttyXR0 */
+	if (index == XR_CONSOLE_PORT_A) {
+		/* Port B: ttyXR0, or ttyXR1 on the SBC-3 */
 		xp->reg_mr  = base + 0x11;
 		xp->reg_sr  = base + 0x13;
 		xp->reg_csr = base + 0x13;
@@ -412,7 +451,7 @@ static void xr_init_port(struct xr_port *xp, int index, unsigned long base)
 		xp->tx_imr_bit = XR_ISR_TXRDY_B;
 		xp->rx_imr_bit = XR_ISR_RXRDY_B;
 	} else {
-		/* Port A: ttyXR1 */
+		/* Port A: the other one */
 		xp->reg_mr  = base + 0x01;
 		xp->reg_sr  = base + 0x03;
 		xp->reg_csr = base + 0x03;
@@ -443,7 +482,7 @@ static int xr_probe(struct platform_device *pdev)
 	while (xr_readb(DUART1_SRB) & XR_SR_RXRDY)
 		(void)xr_readb(DUART1_RBB);
 
-	xr_writeb(DUART1_IVR, 0x40 + IRQ_NUM_DUART);
+	xr_writeb(DUART1_IVR, XR_VECTOR);
 
 	// Request the DUART interrupt as SHARED because Mackerel-08 uses it for the timer as well 
 	ret = request_irq(irq, xr_isr, IRQF_SHARED, XR_NAME, xr_ports);
@@ -465,7 +504,7 @@ static int xr_probe(struct platform_device *pdev)
 		port->ops      = &xr_ops;
 		port->flags    = UPF_BOOT_AUTOCONF | UPF_FIXED_PORT;
 		port->line     = i;
-		port->uartclk  = 3686400;
+		port->uartclk  = 3686400 * XR_CLOCK_MULT;
 		port->fifosize = 3;
 		port->dev      = &pdev->dev;
 		port->type     = PORT_16550A;
@@ -481,9 +520,9 @@ static int xr_probe(struct platform_device *pdev)
 		}
 	}
 
-	// Enable port B interrupt so console input works
-	// Note: port A interrupts are enabled when the port is opened
-	imr_shadow |= XR_ISR_RXRDY_B;
+	// Enable the console port's interrupt so console input works
+	// Note: the other port's interrupts are enabled when it's opened
+	imr_shadow |= xr_ports[0].rx_imr_bit;
 	xr_writeb(DUART1_IMR, imr_shadow);
 
 	dev_info(&pdev->dev, "XR68C681 at 0x%llx IRQ %d\n",
@@ -522,16 +561,16 @@ static int __init xr_init(void)
 	}
 
 	/*
-	 * Default a fresh open of /dev/ttyXR* to 115200 8N1 with CLOCAL set, so
+	 * Default a fresh open of /dev/ttyXR* to the console's rate, 8N1, with CLOCAL set, so
 	 * (a) opening the port doesn't block in tty_port_block_til_ready waiting
 	 * for carrier, and (b) the baud matches the console (a plain open would
 	 * otherwise inherit B38400 and garble the link). This is what a userspace
 	 * "exec sh </dev/ttyXR0" relies on.
 	 */
 	xr_uart_driver.tty_driver->init_termios.c_cflag =
-		B115200 | CS8 | CREAD | CLOCAL | HUPCL;
-	xr_uart_driver.tty_driver->init_termios.c_ispeed = 115200;
-	xr_uart_driver.tty_driver->init_termios.c_ospeed = 115200;
+		XR_DEFAULT_CBAUD | CS8 | CREAD | CLOCAL | HUPCL;
+	xr_uart_driver.tty_driver->init_termios.c_ispeed = XR_DEFAULT_BAUD;
+	xr_uart_driver.tty_driver->init_termios.c_ospeed = XR_DEFAULT_BAUD;
 
 	ret = platform_driver_register(&xr_plat_driver);
 	if (ret) {
