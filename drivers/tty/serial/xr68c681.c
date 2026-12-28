@@ -20,6 +20,8 @@
 #include <linux/tty_flip.h>
 #include <linux/io.h>
 #include <linux/interrupt.h>
+#include <linux/serio.h>
+#include <linux/slab.h>
 
 #ifdef CONFIG_SERIAL_XR68C681_CONSOLE
 #include <linux/console.h>
@@ -320,12 +322,120 @@ static const struct uart_ops xr_ops = {
 	.verify_port  = xr_verify_port,
 };
 
+/* === The SBC-3's keyboard === */
+
+/*
+ * With the console on its screen, the SBC-3's second port has the keyboard
+ * controller, at 9600 baud. So it's a serio port, not ttyXR1.
+ */
+#if defined(CONFIG_SBC3) && IS_ENABLED(CONFIG_KEYBOARD_KEMOJO)
+
+#define XR_KBD_PORT	1
+#define XR_KBD_CSR	0x9	/* 4800 baud, by the table, which is 9600 */
+
+static struct serio *xr_kbd;
+
+static bool xr_is_kbd(int index)
+{
+	return sbc3_screen_console && index == XR_KBD_PORT;
+}
+
+static int xr_kbd_write(struct serio *serio, unsigned char c)
+{
+	struct xr_port *xp = &xr_ports[XR_KBD_PORT];
+	int i;
+
+	for (i = 0; i < 500; i++) {
+		if (xr_readb(xp->reg_sr) & XR_SR_TXRDY) {
+			xr_writeb(xp->reg_tb, c);
+			return 0;
+		}
+		udelay(10);
+	}
+	return -ETIMEDOUT;
+}
+
+static void xr_kbd_enable_rx(bool on)
+{
+	unsigned long flags;
+
+	local_irq_save(flags);
+	if (on)
+		imr_shadow |= xr_ports[XR_KBD_PORT].rx_imr_bit;
+	else
+		imr_shadow &= ~xr_ports[XR_KBD_PORT].rx_imr_bit;
+	xr_writeb(DUART1_IMR, imr_shadow);
+	local_irq_restore(flags);
+}
+
+static int xr_kbd_open(struct serio *serio)
+{
+	xr_kbd_enable_rx(true);
+	return 0;
+}
+
+static void xr_kbd_close(struct serio *serio)
+{
+	xr_kbd_enable_rx(false);
+}
+
+static irqreturn_t xr_kbd_isr(u8 isr)
+{
+	struct xr_port *xp = &xr_ports[XR_KBD_PORT];
+
+	if (!xr_kbd || !(isr & imr_shadow & xp->rx_imr_bit))
+		return IRQ_NONE;
+
+	while (xr_readb(xp->reg_sr) & XR_SR_RXRDY)
+		serio_interrupt(xr_kbd, xr_readb(xp->reg_rb), 0);
+	return IRQ_HANDLED;
+}
+
+static int xr_kbd_register(struct device *dev)
+{
+	struct serio *serio = kzalloc(sizeof(*serio), GFP_KERNEL);
+
+	if (!serio)
+		return -ENOMEM;
+
+	xr_port_program(&xr_ports[XR_KBD_PORT], XR_MR1_8BIT | XR_MR1_NO_PARITY,
+			XR_MR2_1STOP, XR_KBD_CSR, false);
+
+	serio->id.type = SERIO_RS232;
+	serio->id.proto = SERIO_KEMOJO;
+	serio->write = xr_kbd_write;
+	serio->open = xr_kbd_open;
+	serio->close = xr_kbd_close;
+	serio->dev.parent = dev;
+	strscpy(serio->name, "SBC-3 SER2");
+	strscpy(serio->phys, "ser2/serio0");
+	xr_kbd = serio;
+	serio_register_port(serio);
+	return 0;
+}
+
+static void xr_kbd_unregister(void)
+{
+	if (xr_kbd)
+		serio_unregister_port(xr_kbd);
+	xr_kbd = NULL;
+}
+
+#else
+
+static bool xr_is_kbd(int index) { return false; }
+static irqreturn_t xr_kbd_isr(u8 isr) { return IRQ_NONE; }
+static int xr_kbd_register(struct device *dev) { return 0; }
+static void xr_kbd_unregister(void) { }
+
+#endif
+
 /* === RX interrupt handler === */
 
 static irqreturn_t xr_isr(int irq, void *dev_id)
 {
 	unsigned char isr = xr_readb(DUART1_ISR);
-	irqreturn_t ret = IRQ_NONE;
+	irqreturn_t ret = xr_kbd_isr(isr);
 	int i;
 
 	for (i = 0; i < XR_NR_PORTS; i++) {
@@ -497,6 +607,13 @@ static int xr_probe(struct platform_device *pdev)
 
 		xr_init_port(xp, i, DUART1_BASE);
 
+		if (xr_is_kbd(i)) {
+			ret = xr_kbd_register(&pdev->dev);
+			if (ret)
+				dev_err(&pdev->dev, "no keyboard: %d\n", ret);
+			continue;
+		}
+
 		port->irq      = irq;
 		port->iotype   = UPIO_MEM;
 		port->mapbase  = DUART1_BASE;
@@ -537,9 +654,11 @@ static void xr_remove(struct platform_device *pdev)
 	// Drop Rx/Tx bits, but keep reserved timer bits enabled
 	imr_shadow = DUART_IMR_RESERVED;
 	xr_writeb(DUART1_IMR, imr_shadow);
+	xr_kbd_unregister();
 	free_irq(xr_ports[0].port.irq, xr_ports);
 	for (i = 0; i < XR_NR_PORTS; i++)
-		uart_remove_one_port(&xr_uart_driver, &xr_ports[i].port);
+		if (!xr_is_kbd(i))
+			uart_remove_one_port(&xr_uart_driver, &xr_ports[i].port);
 }
 
 static struct platform_driver xr_plat_driver = {

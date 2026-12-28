@@ -2,7 +2,7 @@
 /*
  * Mega-Micros SBC-3: a 68030 single-board computer
  *
- * The machine's setup, its boot console, and its timer tick.
+ * The machine's setup, its choice of console, its timer tick, and restarting it.
  */
 
 #include <linux/console.h>
@@ -11,6 +11,7 @@
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
 #include <linux/string.h>
+#include <linux/vt_kern.h>
 
 #include <asm/bootinfo.h>
 #include <asm/config.h>
@@ -21,11 +22,17 @@
 #include <asm/setup.h>
 #include <asm/traps.h>
 
+#include "sbc3.h"
+
 /* DUART registers, for channel A */
 #define DUART_REG(n)	(*(volatile u8 *)(SBC3_DUART_VIRT + 1 + 2 * (n)))
 #define DUART_SRA	DUART_REG(1)
 #define DUART_THRA	DUART_REG(3)
+#define DUART_IMR	DUART_REG(5)
+#define DUART_IPR	DUART_REG(13)	/* input port: the jumpers */
 #define SR_TXRDY	0x04
+#define SR_TXEMT	0x08
+#define IP_ACRTC_MODE	0x20		/* 1 is open */
 
 /*
  * The boot console: polled output on DUART channel A (SER1), at the speed
@@ -54,6 +61,32 @@ static struct console sbc3_boot_console = {
 	.index	= -1,
 };
 
+/*
+ * As in Mega-DOS, the ACRTC MODE jumper (IP5) says where the console is. If
+ * it's open, that's the ACRTC-3's screen, and the keyboard on SER2. If it's
+ * fitted, or there's no card, it's SER1. "console=" overrides this, though
+ * the screen and keyboard still work if they've been found.
+ */
+bool sbc3_screen_console;
+
+static void __init sbc3_choose_console(void)
+{
+#ifdef CONFIG_ACRTC3_CONSOLE
+	if (DUART_IPR & IP_ACRTC_MODE) {
+		sbc3_screen_console = acrtc3con_probe();
+		if (!sbc3_screen_console)
+			pr_info("SBC-3: no working ACRTC-3, so the console is SER1\n");
+	}
+
+	if (sbc3_screen_console) {
+		conswitchp = &acrtc3_con;
+		add_preferred_console("tty", 0, NULL);
+		return;
+	}
+#endif
+	add_preferred_console("ttyXR", 0, NULL);
+}
+
 static void sbc3_get_model(char *model)
 {
 	strcpy(model, "Mega-Micros SBC-3");
@@ -69,13 +102,12 @@ static void __init sbc3_init_IRQ(void)
 }
 
 /* 68230 PI/T registers: only its timer is used */
-#define PIT_REG(n)	(*(volatile u8 *)(SBC3_PIT_VIRT + 1 + 2 * (n)))
-#define PIT_TCR		PIT_REG(0x10)	/* timer control */
-#define PIT_TIVR	PIT_REG(0x11)	/* timer interrupt vector */
-#define PIT_CPRH	PIT_REG(0x13)	/* counter preload: high, */
-#define PIT_CPRM	PIT_REG(0x14)	/* middle */
-#define PIT_CPRL	PIT_REG(0x15)	/* and low */
-#define PIT_TSR		PIT_REG(0x1a)	/* timer status */
+#define PIT_TCR		SBC3_PIT_REG(0x10)	/* timer control */
+#define PIT_TIVR	SBC3_PIT_REG(0x11)	/* timer interrupt vector */
+#define PIT_CPRH	SBC3_PIT_REG(0x13)	/* counter preload: high, */
+#define PIT_CPRM	SBC3_PIT_REG(0x14)	/* middle */
+#define PIT_CPRL	SBC3_PIT_REG(0x15)	/* and low */
+#define PIT_TSR		SBC3_PIT_REG(0x1a)	/* timer status */
 
 /*
  * TOUT is the interrupt request and TIACK acknowledges it. The counter
@@ -120,6 +152,58 @@ static void __init sbc3_sched_init(void)
 	PIT_TCR = TCR_IRQ_ON | TCR_ENABLE;
 }
 
+/*
+ * Restart the board: back to the ROM, as near to a power-on as software gets.
+ *
+ * The RESET instruction resets everything but the CPU. After it, the board
+ * reads its ROM in place of RAM, for the CPU to fetch its reset vectors,
+ * until something reads the ROM where it really is. This is in RAM, so the
+ * jump to the ROM has to have been fetched already: it's in the same long
+ * word as the RESET, and the 68030 fetches a long word at a time.
+ */
+static void sbc3_reset(void)
+{
+	unsigned long phys = virt_to_phys(sbc3_reset);
+	unsigned long offset = phys - (unsigned long)sbc3_reset;
+	unsigned long tt0 = (phys & 0xff000000) | 0x8777;
+
+	local_irq_disable();
+	PIT_TCR = TCR_IRQ_OFF;
+	DUART_IMR = 0;
+	for (int i = 0; i < 100000 && !(DUART_SRA & SR_TXEMT); i++)
+		cpu_relax();		/* let the last message out */
+
+	asm volatile (
+		"	.chip	68030\n"
+		/* Map this code to itself, and run it from there */
+		"	pmove	%0,%%tt0\n"
+		"	lea	%%pc@(1f),%%a0\n"
+		"	addl	%1,%%a0\n"
+		"	jmp	%%a0@\n"
+		"	.balignw 4,0x4e71\n"
+		"0:	.long	0\n"
+		/* MMU, caches and vectors as they are after a reset */
+		"1:	lea	%%pc@(0b),%%a0\n"
+		"	pmove	%%a0@,%%tc\n"
+		"	pmove	%%a0@,%%tt0\n"
+		"	pmove	%%a0@,%%tt1\n"
+		"	movel	#0x0808,%%d0\n"
+		"	movec	%%d0,%%cacr\n"
+		"	moveq	#0,%%d0\n"
+		"	movec	%%d0,%%cacr\n"
+		"	movec	%%d0,%%vbr\n"
+		"	movew	#0x2700,%%sr\n"
+		"	moveal	%c2,%%sp\n"
+		"	moveal	%c2+4,%%a0\n"
+		"	.balignw 4,0x4e71\n"
+		"	reset\n"
+		"	jmp	%%a0@\n"
+		"	.chip	68k\n"
+		: : "m" (tt0), "d" (offset), "i" (SBC3_ROM_PHYS)
+		: "d0", "a0");
+	unreachable();
+}
+
 void __init config_sbc3(void)
 {
 	/* "earlyprintk" has its own console, which uses the same port */
@@ -129,6 +213,9 @@ void __init config_sbc3(void)
 	mach_sched_init = sbc3_sched_init;
 	mach_init_IRQ = sbc3_init_IRQ;
 	mach_get_model = sbc3_get_model;
+	mach_reset = sbc3_reset;
+	sbc3_rtc_init();
+	sbc3_choose_console();
 }
 
 static const struct resource sbc3_duart_res[] = {
@@ -143,7 +230,7 @@ static int __init sbc3_platform_init(void)
 	if (!MACH_IS_SBC3)
 		return -ENODEV;
 
-	/* ttyXR0 is SER1 (channel A), and ttyXR1 is SER2 */
+	/* ttyXR0 is SER1 (channel A), and ttyXR1 is SER2, unless that has the keyboard */
 	pdev = platform_device_register_simple("uart-xr68c681", -1,
 					       sbc3_duart_res,
 					       ARRAY_SIZE(sbc3_duart_res));

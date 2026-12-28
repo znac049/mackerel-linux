@@ -103,7 +103,9 @@ ln -s /sbin/init "$root/init"
 cp -R "$here/overlay/." "$root/"
 
 # Everything belongs to root, and /dev/console has to be there from the start
+# (init's log goes to tty5 when the console is the screen)
 echo "nod /dev/console 0600 0 0 c 5 1" > "$out/devices"
+echo "nod /dev/tty5 0600 0 0 c 4 5" >> "$out/devices"
 (
 	cd "$objs"
 	"$linux/scripts/gen_initramfs.sh" -o "$out/initrd.cpio" -u "$(id -u)" -g "$(id -g)" \

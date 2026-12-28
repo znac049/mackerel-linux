@@ -100,6 +100,16 @@ config KEYBOARD_ATARI
 	  To compile this driver as a module, choose M here: the
 	  module will be called atakbd.
 
+config KEYBOARD_KEMOJO
+	bool "KEMOJO keyboard controller"
+	depends on SBC3
+	select SERIO
+	default y
+	help
+	  Say Y here for a PS/2 keyboard on a KEMOJO controller, which talks
+	  like an Atari ST's keyboard. The Mega-Micros SBC-3 has one on SER2,
+	  which is used when the console is on its ACRTC-3 video card.
+
 config KEYBOARD_ATKBD
 	tristate "AT keyboard"
 	default y

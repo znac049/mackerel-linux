@@ -23,6 +23,12 @@
 /* The kernel's address for a device, from its physical address */
 #define SBC3_VIRT(phys)		((phys) - SBC3_IO_PHYS + SBC3_IO_VIRT)
 
+#define SBC3_ROM_PHYS		0x00c00000
+
+/* ACRTC-3 video card: its HD63484, and its RAMDAC. 16-bit accesses. */
+#define SBC3_RAMDAC_VIRT	SBC3_VIRT(0x00a90000)
+#define SBC3_ACRTC_VIRT		SBC3_VIRT(0x00aa0000)
+
 /* XR68C681 DUART: 8-bit registers, on odd addresses. X1 is 7.3728 MHz. */
 #define SBC3_DUART_PHYS		0x00ad0000
 #define SBC3_DUART_VIRT		SBC3_VIRT(SBC3_DUART_PHYS)
@@ -41,5 +47,15 @@
 #define SBC3_PIT_VECTOR		0x40	/* level 1 */
 #define SBC3_DUART_VECTOR	0x50	/* level 2 */
 #define SBC3_VECTOR_IRQ(vec)	((vec) - 0x40 + IRQ_USER)
+
+#ifndef __ASSEMBLER__
+#include <linux/types.h>
+
+/* The console is the video card and the keyboard on SER2, not SER1 */
+extern bool sbc3_screen_console;
+
+bool acrtc3con_probe(void);
+extern const struct consw acrtc3_con;
+#endif
 
 #endif /* _ASM_M68K_SBC3_H */

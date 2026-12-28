@@ -1,4 +1,8 @@
 ::sysinit:/etc/rcS
-ttyXR0::respawn:-/bin/sh
+# The shell is on the console: the screen, or SER1 (ttyXR0). cttyhack finds
+# out which, as Ctrl-C needs its real name.
+::respawn:/bin/cttyhack /bin/sh -l
+# With the screen, this gives another shell on Alt-F2 (Alt-F1 goes back)
+#tty2::askfirst:-/bin/sh
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/bin/umount -a -r
