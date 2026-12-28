@@ -72,6 +72,14 @@ config BLK_DEV_SWIM
 	  You should select this option if you want floppy support
 	  and you don't have a II, IIfx, Q900, Q950 or AV series.
 
+config SBC3_CF
+	bool "Mega-Micros SBC-3 CompactFlash support"
+	depends on SBC3
+	default y
+	help
+	  The CompactFlash socket on the Mega-Micros SBC-3. The card is
+	  /dev/cfa.
+
 config AMIGA_Z2RAM
 	tristate "Amiga Zorro II ramdisk support"
 	depends on ZORRO
