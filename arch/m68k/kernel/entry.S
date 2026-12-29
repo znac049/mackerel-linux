@@ -431,7 +431,11 @@ resume:
 
 	/* restore status register */
 	movew	%a1@(TASK_THREAD+THREAD_SR),%d0
+#ifdef CONFIG_SBC3_FAST_DUART
+	oriw	#0x0100,%d0
+#else
 	oriw	#0x0700,%d0
+#endif
 	movew	%d0,%sr
 
 	rts

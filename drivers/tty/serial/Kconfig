@@ -1042,6 +1042,17 @@ config SERIAL_SCCNXP_CONSOLE
 	help
 	  Support for console on SCCNXP serial ports.
 
+config SERIAL_SBC3_DUART
+	bool "Mega-Micros SBC-3 serial ports"
+	depends on SBC3
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	select SERIO
+	default y
+	help
+	  Driver for the SBC-3's XR68C681 DUART: SER1, and SER2 or the
+	  keyboard that's on it. It includes the console on SER1.
+
 config SERIAL_XR68C681
 	tristate "XR68C681 serial driver"
 	select SERIAL_CORE

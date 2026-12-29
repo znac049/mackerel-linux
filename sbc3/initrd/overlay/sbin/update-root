@@ -1,0 +1,59 @@
+#!/bin/sh
+# Update the system that's installed on a card to this ramdisk's:
+#
+#	update-root /dev/cfa3
+#
+# Nothing else on the card changes. Any of /etc's files that are different
+# are kept, as <name>.old, and passwd and group aren't touched.
+
+dev=$1
+to=/tmp/root
+
+fail() {
+	echo "update-root: $*" >&2
+	exit 1
+}
+
+[ -b "$dev" ] || fail "usage: update-root /dev/cfa3"
+grep -q '^rootfs / ' /proc/mounts || fail "this is for when running from the ramdisk"
+grep -q "^$dev " /proc/mounts && fail "$dev is mounted: umount it first"
+
+mkdir -p $to
+mount -t ext2 "$dev" $to || exit 1
+if [ ! -f $to/bin/busybox ] || [ ! -d $to/etc ]; then
+	umount $to
+	fail "$dev doesn't have a system on it"
+fi
+
+cd /
+set -e
+trap 'cd /; umount $to; echo "update-root: failed" >&2' EXIT
+
+find bin sbin usr var etc -type d | while read -r d; do
+	mkdir -p "$to/$d"
+done
+# (as new files, so that one that's cut short doesn't replace the old)
+find bin sbin usr etc -type f | while read -r f; do
+	cmp -s "$f" "$to/$f" && continue
+	case $f in
+	etc/passwd|etc/group)
+		[ -f "$to/$f" ] && continue ;;
+	etc/*)	if [ -f "$to/$f" ]; then
+			mv "$to/$f" "$to/$f.old"
+			echo "/$f (the old one is $f.old)"
+		else
+			echo "/$f"
+		fi ;;
+	*)	echo "/$f" ;;
+	esac
+	cp -p "$f" "$to/$f.new"
+	cmp "$f" "$to/$f.new"
+	mv "$to/$f.new" "$to/$f"
+done
+find bin sbin usr var etc -type l | while read -r l; do
+	ln -sfn "$(readlink "$l")" "$to/$l"
+done
+
+trap - EXIT
+umount $to
+echo "$dev is up to date"

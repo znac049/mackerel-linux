@@ -5,8 +5,12 @@ mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t tmpfs none /tmp
 hostname sbc3
+ifconfig lo up
 # The keyboard on SER2 is a UK one: remove this for US
 [ -c /dev/tty0 ] && loadkmap < /etc/uk.bmap
 echo
 echo "Linux $(uname -r) on the $(sed -n "s,^Model:[[:space:]]*,,p" /proc/hardware)"
 echo
+
+# To have networking from the start (see pon), uncomment this
+#pon &

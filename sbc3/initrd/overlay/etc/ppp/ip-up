@@ -1,0 +1,6 @@
+#!/bin/sh
+# pppd runs this when the link comes up. /etc/resolv.conf is a link to this.
+: > /tmp/resolv.conf
+for dns in $DNS1 $DNS2; do
+	echo "nameserver $dns" >> /tmp/resolv.conf
+done

@@ -94,7 +94,8 @@ static void sbc3_get_model(char *model)
 
 /*
  * Every device supplies its own vector: the board has no autovectors. The
- * PI/T interrupts at level 1, and the DUART at level 2.
+ * PI/T interrupts at level 1, and the DUART at level 2, which doesn't come
+ * this way (see drivers/tty/serial/sbc3_duart.c).
  */
 static void __init sbc3_init_IRQ(void)
 {
@@ -125,7 +126,6 @@ static irqreturn_t sbc3_timer_int(int irq, void *dev_id)
 {
 	unsigned long flags;
 
-	/* The timer is level 1, so keep the DUART (level 2) out */
 	local_irq_save(flags);
 	PIT_TSR = TSR_ZDS;
 	legacy_timer_tick(1);
@@ -231,7 +231,7 @@ static int __init sbc3_platform_init(void)
 		return -ENODEV;
 
 	/* ttyXR0 is SER1 (channel A), and ttyXR1 is SER2, unless that has the keyboard */
-	pdev = platform_device_register_simple("uart-xr68c681", -1,
+	pdev = platform_device_register_simple("sbc3-duart", -1,
 					       sbc3_duart_res,
 					       ARRAY_SIZE(sbc3_duart_res));
 	return PTR_ERR_OR_ZERO(pdev);

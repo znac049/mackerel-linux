@@ -1,0 +1,16 @@
+# For pppd, however it's started. pon starts it on the free serial port.
+# These suit src/wt32-ppp-router, with its PPP_BAUD set to 230400: it gives
+# this end its address and name servers.
+230400
+crtscts			# RTS holds the other end off when we're busy
+local			# there are no modem control lines
+noauth
+noipdefault
+ipcp-accept-local
+ipcp-accept-remote
+defaultroute
+usepeerdns
+noccp
+# Notice if the other end goes away
+lcp-echo-interval 30
+lcp-echo-failure 4

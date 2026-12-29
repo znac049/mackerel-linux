@@ -1,17 +1,18 @@
 #!/bin/sh
 #
-# Build a small ramdisk for the SBC-3: a static BusyBox, and the files in
-# overlay/. Nothing here needs root.
+# Build a small ramdisk for the SBC-3: a static BusyBox and pppd, and
+# the files in overlay/. Nothing here needs root.
 #
 #	sbc3/initrd/build.sh			(from anywhere)
 #
 # Build the kernel first: this uses its tools and headers. If it was built
 # with O=<dir>, set KBUILD_OUTPUT=<dir> here too.
 #
-# The first run fetches and builds musl (the C library) and BusyBox, in
+# The first run fetches and builds musl (the C library), BusyBox and pppd, in
 # out/. Later runs only rebuild what's changed. Delete out/ to start again.
 #
 # Needs: gcc-m68k-linux-gnu git make gcc rsync gzip
+#	 autoconf automake libtool pkg-config (for pppd)
 
 set -e
 
@@ -19,6 +20,8 @@ MUSL_REPO=https://github.com/kraj/musl
 MUSL_COMMIT=77eea77896d23fe8fb8455c5057d349267974a4f
 BUSYBOX_REPO=https://github.com/mirror/busybox
 BUSYBOX_COMMIT=371fe9f71d445d18be28c82a2a6d82115c8af19d
+PPP_REPO=https://github.com/ppp-project/ppp
+PPP_COMMIT=9f612dc02c34509f062ed63b60bcc7e937e25178	# 2.5.2
 
 here=$(cd "$(dirname "$0")" && pwd)
 linux=$(cd "$here/../.." && pwd)
@@ -32,7 +35,8 @@ jobs=$(nproc)
 # The kernel's build uses these, and would confuse the others'
 unset ARCH CROSS_COMPILE KBUILD_OUTPUT O
 
-for tool in m68k-linux-gnu-gcc git make gcc rsync gzip; do
+for tool in m68k-linux-gnu-gcc git make gcc rsync gzip \
+	    autoreconf automake libtoolize pkg-config; do
 	if ! command -v $tool > /dev/null; then
 		echo "This needs $tool" >&2
 		exit 1
@@ -90,12 +94,32 @@ make -C "$out/busybox" -j"$jobs" CC="$sysroot/bin/musl-gcc" CROSS_COMPILE=m68k-l
 	EXTRA_CFLAGS=-m68030 busybox busybox.links \
 	>> "$out/busybox.log" 2>&1 || { echo "Failed: see $out/busybox.log" >&2; exit 1; }
 
+if [ ! -x "$out/pppd" ]; then
+	fetch "$out/ppp" $PPP_REPO $PPP_COMMIT
+	echo "Building pppd..."
+	(
+		cd "$out/ppp"
+		autoreconf -fi
+		./configure --host=m68k-linux-gnu CC="$sysroot/bin/musl-gcc" \
+			CFLAGS="-m68030 -Os -ffunction-sections -fdata-sections" \
+			LDFLAGS="-static -Wl,--gc-sections" \
+			--prefix=/usr --sysconfdir=/etc \
+			--with-runtime-dir=/var/run --with-logfile-dir=/tmp \
+			--disable-plugins --disable-ipv6cp --disable-eaptls --disable-peap \
+			--disable-microsoft-extensions --without-openssl --without-srp \
+			--without-atm --without-pam --without-pcap
+		make -C pppd -j"$jobs"
+		m68k-linux-gnu-strip -o "$out/pppd" pppd/pppd
+	) > "$out/ppp.log" 2>&1 || { echo "Failed: see $out/ppp.log" >&2; exit 1; }
+fi
+
 echo "Making the ramdisk..."
 rm -rf "$root"
 for dir in bin sbin usr/bin usr/sbin dev proc sys tmp etc mnt root; do
 	mkdir -p "$root/$dir"
 done
 cp "$out/busybox/busybox" "$root/bin/"
+cp "$out/pppd" "$root/usr/sbin/"
 while read -r link; do
 	[ "$link" = /bin/busybox ] || ln -sf /bin/busybox "$root$link"
 done < "$out/busybox/busybox.links"

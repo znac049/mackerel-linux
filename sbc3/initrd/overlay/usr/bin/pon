@@ -1,0 +1,23 @@
+#!/bin/sh
+# Start networking, by PPP on the serial port that isn't the console: SER1
+# with the console on the screen, or SER2 with it on SER1. The settings are in
+# /etc/ppp/options, and any given here are added: "pon 230400".
+
+# The console could be an option of the kernel's, so ask that
+if grep -q ttyXR0 /sys/class/tty/console/active; then
+	port=/dev/ttyXR1 name=SER2
+else
+	port=/dev/ttyXR0 name=SER1
+fi
+
+if [ ! -c $port ]; then
+	echo "pon: $name is in use by the keyboard" >&2
+	exit 1
+fi
+if pidof pppd > /dev/null; then
+	echo "pon: it's already on (poff turns it off)" >&2
+	exit 1
+fi
+
+echo "Connecting on $name..."
+exec pppd $port updetach "$@"

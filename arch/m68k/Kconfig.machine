@@ -21,6 +21,17 @@ config SBC3
 	  bootinfo. It can't be in the same kernel as the Mackerel-30, whose
 	  startup code writes its own bootinfo over that.
 
+config SBC3_FAST_DUART
+	bool "Leave the SBC-3's serial interrupts on"
+	depends on SBC3 && !(AMIGA || ATARI || MAC || APOLLO || VME || HP300 || SUN3X || Q40 || VIRT)
+	default y
+	help
+	  When Linux turns interrupts off, leave the SBC-3's DUART's on. It
+	  has to be answered within 170 us at 230400 baud, or it loses
+	  characters, and they can be off for longer than that.
+
+	  Say Y. A kernel for other machines too can't have this.
+
 config MACKEREL10
 	bool "Mackerel-10 board (68010, NOMMU)"
 	depends on M68000

@@ -25,7 +25,10 @@ static inline void arch_local_irq_disable(void)
 		:
 		: "cc", "%d0", "memory");
 #else
-	asm volatile ("oriw  #0x0700,%%sr" : : : "memory");
+	/* The SBC-3's DUART is level 2, and mustn't wait: see sbc3_duart.c */
+	asm volatile ("oriw  %0,%%sr"
+		      : : "i" (IS_ENABLED(CONFIG_SBC3_FAST_DUART) ? 0x0100 : 0x0700)
+		      : "memory");
 #endif
 }
 
