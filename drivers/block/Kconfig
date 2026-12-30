@@ -77,8 +77,8 @@ config SBC3_CF
 	depends on SBC3
 	default y
 	help
-	  The CompactFlash socket on the Mega-Micros SBC-3. The card is
-	  /dev/cfa.
+	  The CompactFlash sockets on the Mega-Micros SBC-3. The master is
+	  /dev/cfa, and the slave is /dev/cfb.
 
 config AMIGA_Z2RAM
 	tristate "Amiga Zorro II ramdisk support"

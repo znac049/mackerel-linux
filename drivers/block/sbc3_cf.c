@@ -2,11 +2,11 @@
 /*
  * CompactFlash driver for the Mega-Micros SBC-3
  *
- * The card is in True IDE mode, with its command registers on even
- * addresses and its data register 16 bits wide. The card's interrupt isn't
- * connected on the board, and neither is /CS1 (so there's no control
- * register, for a software reset) unless it's been modified. This uses
- * neither.
+ * There are two sockets, for the master and slave on one IDE bus. The cards
+ * are in True IDE mode, with their command registers on even addresses and
+ * the data register 16 bits wide. Their interrupts aren't connected on the
+ * board, and neither is /CS1 (so there's no control register, for a software
+ * reset) unless it's been modified. This uses neither.
  *
  * It isn't a libata driver because of that missing interrupt. When polling,
  * libata sleeps for a tick or two (20 ms) whenever a card takes more than
@@ -14,7 +14,10 @@
  * lose timer ticks and serial input. This one keeps interrupts on. It's also
  * much smaller, as it doesn't need the SCSI layer.
  *
- * The disk is /dev/cfa, and its partitions are /dev/cfa1 and so on.
+ * The master is /dev/cfa, with partitions /dev/cfa1 and so on, and the slave
+ * is /dev/cfb. But a card on its own is always /dev/cfa. One that's plugged in
+ * while the board's running is the slave until the next reset, whichever
+ * socket it's in, and this lets it have the name it'd usually have.
  */
 
 #include <linux/ata.h>
@@ -38,6 +41,7 @@
 
 #define CF_MAX_SECTORS	128		/* in one command (256 is possible) */
 #define CF_MINORS	8		/* the disk and 7 partitions */
+#define CF_CARDS	2
 #define CF_TRIES	3
 
 #define CF_TIMEOUT	(5 * HZ)	/* for any one step */
@@ -49,9 +53,14 @@
 
 #define SECTOR_WORDS	(SECTOR_SIZE / 2)
 
-static DEFINE_MUTEX(cf_lock);		/* one command at a time */
+struct cf_card {
+	struct gendisk *disk;
+	u8 select;			/* 0 for the master, or ATA_DEV1 */
+};
+
+static DEFINE_MUTEX(cf_lock);		/* one command at a time, on the bus */
 static struct blk_mq_tag_set cf_tag_set;
-static struct gendisk *cf_disk;
+static struct cf_card cf_cards[CF_CARDS];
 static int cf_major;
 
 /*
@@ -95,13 +104,15 @@ static int cf_wait_data(unsigned long timeout)
 }
 
 /*
- * Get the card ready for a command: wait for it, and if it's still trying to
- * transfer data from one that failed, let it. (That's the best there is
- * without a reset.)
+ * Select a card and get it ready for a command: wait for it, and if it's still
+ * trying to transfer data from one that failed, let it. (That's the best there
+ * is without a reset.)
  */
-static int cf_settle(unsigned long timeout)
+static int cf_settle(const struct cf_card *card, unsigned long timeout)
 {
 	int status, sectors = 0;
+
+	CF_REG(ATA_REG_DEVICE) = ATA_DEVICE_OBS | ATA_LBA | card->select;
 
 	for (;;) {
 		status = cf_wait(timeout);
@@ -115,28 +126,30 @@ static int cf_settle(unsigned long timeout)
 	}
 }
 
-static void cf_command(u8 command, sector_t sector, unsigned int count)
+static void cf_command(const struct cf_card *card, u8 command, sector_t sector,
+		       unsigned int count)
 {
 	CF_REG(ATA_REG_NSECT) = count;	/* 256 is 0 */
 	CF_REG(ATA_REG_LBAL) = sector;
 	CF_REG(ATA_REG_LBAM) = sector >> 8;
 	CF_REG(ATA_REG_LBAH) = sector >> 16;
-	CF_REG(ATA_REG_DEVICE) = ATA_DEVICE_OBS | ATA_LBA | ((sector >> 24) & 0x0f);
+	CF_REG(ATA_REG_DEVICE) = ATA_DEVICE_OBS | ATA_LBA | card->select |
+				 ((sector >> 24) & 0x0f);
 	CF_REG(ATA_REG_CMD) = command;
 }
 
-static int cf_transfer(struct request *rq)
+static int cf_transfer(const struct cf_card *card, struct request *rq)
 {
 	bool write = rq_data_dir(rq) == WRITE;
 	struct req_iterator iter;
 	struct bio_vec bv;
 	int status, err;
 
-	err = cf_settle(CF_TIMEOUT);
+	err = cf_settle(card, CF_TIMEOUT);
 	if (err)
 		return err;
 
-	cf_command(write ? ATA_CMD_PIO_WRITE : ATA_CMD_PIO_READ,
+	cf_command(card, write ? ATA_CMD_PIO_WRITE : ATA_CMD_PIO_READ,
 		   blk_rq_pos(rq), blk_rq_sectors(rq));
 
 	rq_for_each_segment(bv, rq, iter) {
@@ -163,15 +176,15 @@ static int cf_transfer(struct request *rq)
 	return (status & (ATA_ERR | ATA_DF | ATA_DRQ)) ? -EIO : 0;
 }
 
-static int cf_flush(void)
+static int cf_flush(const struct cf_card *card)
 {
 	int status, err;
 
-	err = cf_settle(CF_TIMEOUT);
+	err = cf_settle(card, CF_TIMEOUT);
 	if (err)
 		return err;
 
-	cf_command(ATA_CMD_FLUSH, 0, 0);
+	cf_command(card, ATA_CMD_FLUSH, 0, 0);
 	status = cf_wait(CF_FLUSH_TIMEOUT);
 	if (status < 0)
 		return status;
@@ -182,6 +195,7 @@ static int cf_flush(void)
 static blk_status_t cf_queue_rq(struct blk_mq_hw_ctx *hctx,
 				const struct blk_mq_queue_data *bd)
 {
+	const struct cf_card *card = hctx->queue->queuedata;
 	struct request *rq = bd->rq;
 	int err = -EIO;
 
@@ -192,9 +206,10 @@ static blk_status_t cf_queue_rq(struct blk_mq_hw_ctx *hctx,
 	case REQ_OP_READ:
 	case REQ_OP_WRITE:
 		for (int try = 0; try < CF_TRIES && err; try++) {
-			err = cf_transfer(rq);
+			err = cf_transfer(card, rq);
 			if (err)
-				pr_warn_ratelimited(CF_NAME ": %s of %u sectors at %llu failed (status %02x, error %02x)\n",
+				pr_warn_ratelimited(CF_NAME ": %s: %s of %u sectors at %llu failed (status %02x, error %02x)\n",
+						    card->disk->disk_name,
 						    rq_data_dir(rq) == WRITE ? "write" : "read",
 						    blk_rq_sectors(rq),
 						    (unsigned long long)blk_rq_pos(rq),
@@ -203,7 +218,7 @@ static blk_status_t cf_queue_rq(struct blk_mq_hw_ctx *hctx,
 		}
 		break;
 	case REQ_OP_FLUSH:
-		err = cf_flush();
+		err = cf_flush(card);
 		break;
 	default:
 		break;
@@ -233,11 +248,12 @@ static const struct block_device_operations cf_fops = {
 };
 
 /* Is there a card? If so, read its identity (as little-endian words) */
-static int __init cf_identify(u16 *id)
+static int __init cf_identify(const struct cf_card *card, u16 *id)
 {
+	const u8 ready = ATA_DRDY | ATA_DSC;
 	int err;
 
-	CF_REG(ATA_REG_DEVICE) = ATA_DEVICE_OBS | ATA_LBA;
+	CF_REG(ATA_REG_DEVICE) = ATA_DEVICE_OBS | ATA_LBA | card->select;
 	ndelay(400);
 
 	/* With no card, nothing remembers what's written */
@@ -246,7 +262,17 @@ static int __init cf_identify(u16 *id)
 	if (CF_REG(ATA_REG_NSECT) != 0x55 || CF_REG(ATA_REG_LBAL) != 0xaa)
 		return -ENODEV;
 
-	err = cf_settle(CF_PROBE_TIMEOUT);
+	/*
+	 * But with no slave, the master does for it, and may even answer. Only
+	 * a real one says that it's ready.
+	 */
+	if (card->select) {
+		err = cf_wait(CF_PROBE_TIMEOUT);
+		if (err < 0 || (err & ready) != ready)
+			return -ENODEV;
+	}
+
+	err = cf_settle(card, CF_PROBE_TIMEOUT);
 	if (err)
 		return err;
 
@@ -256,12 +282,12 @@ static int __init cf_identify(u16 *id)
 	 * transfers, so an error doesn't matter.
 	 */
 	CF_REG(ATA_REG_FEATURE) = CF_8BIT_OFF;
-	cf_command(ATA_CMD_SET_FEATURES, 0, 0);
+	cf_command(card, ATA_CMD_SET_FEATURES, 0, 0);
 	err = cf_wait(CF_PROBE_TIMEOUT);
 	if (err < 0)
 		return err;
 
-	cf_command(ATA_CMD_ID_ATA, 0, 0);
+	cf_command(card, ATA_CMD_ID_ATA, 0, 0);
 	err = cf_wait_data(CF_PROBE_TIMEOUT);
 	if (err)
 		return err;
@@ -287,35 +313,20 @@ static void __init cf_id_string(const u16 *id, char *s, unsigned int word,
 	s[i] = '\0';
 }
 
-static int __init sbc3_cf_init(void)
+static int __init cf_add_card(struct cf_card *card, int index, const u16 *id)
 {
 	struct queue_limits lim = {
 		.max_hw_sectors	= CF_MAX_SECTORS,
 	};
 	char model[ATA_ID_PROD_LEN + 1];
+	struct gendisk *disk;
 	u32 sectors;
 	bool cache;
-	u16 *id;
 	int err;
-
-	if (!MACH_IS_SBC3)
-		return -ENODEV;
-
-	id = kmalloc_array(ATA_ID_WORDS, sizeof(*id), GFP_KERNEL);
-	if (!id)
-		return -ENOMEM;
-
-	err = cf_identify(id);
-	if (err) {
-		pr_info(CF_NAME ": no card%s\n", err == -ENODEV ? "" : " that responds");
-		kfree(id);
-		return -ENODEV;
-	}
 
 	cf_id_string(id, model, ATA_ID_PROD, ATA_ID_PROD_LEN);
 	sectors = ata_id_has_lba(id) ? ata_id_u32(id, ATA_ID_LBA_CAPACITY) : 0;
 	cache = ata_id_wcache_enabled(id) && ata_id_has_flush(id);
-	kfree(id);
 
 	if (!sectors) {
 		pr_err(CF_NAME ": '%s' doesn't support LBA\n", model);
@@ -325,42 +336,96 @@ static int __init sbc3_cf_init(void)
 	if (cache)
 		lim.features |= BLK_FEAT_WRITE_CACHE;
 
+	disk = blk_mq_alloc_disk(&cf_tag_set, &lim, card);
+	if (IS_ERR(disk))
+		return PTR_ERR(disk);
+
+	card->disk = disk;
+	disk->major = cf_major;
+	disk->first_minor = index * CF_MINORS;
+	disk->minors = CF_MINORS;
+	disk->fops = &cf_fops;
+	snprintf(disk->disk_name, DISK_NAME_LEN, "cf%c", 'a' + index);
+	set_capacity(disk, sectors);
+
+	pr_info(CF_NAME ": %s: '%s', %u MB, %s%s\n", disk->disk_name, model,
+		sectors / 2048, card->select ? "slave" : "master",
+		cache ? ", write cache on" : "");
+
+	err = add_disk(disk);
+	if (err) {
+		put_disk(disk);
+		card->disk = NULL;
+	}
+	return err;
+}
+
+static int __init sbc3_cf_init(void)
+{
+	const size_t id_size = ATA_ID_WORDS * sizeof(u16);
+	int err, found = 0, added = 0;
+	u16 *ids;
+
+	if (!MACH_IS_SBC3)
+		return -ENODEV;
+
+	ids = kmalloc(CF_CARDS * id_size, GFP_KERNEL);
+	if (!ids)
+		return -ENOMEM;
+
+	/* Look at both first, as adding one reads its partition table */
+	for (int device = 0; device < CF_CARDS; device++) {
+		struct cf_card *card = &cf_cards[found];
+		u16 *id = ids + found * ATA_ID_WORDS;
+
+		card->select = device ? ATA_DEV1 : 0;
+		err = cf_identify(card, id);
+		if (err) {
+			if (err != -ENODEV)
+				pr_warn(CF_NAME ": the %s doesn't respond\n",
+					device ? "slave" : "master");
+			continue;
+		}
+
+		/* Using one card as two would ruin it. This has its serial no. */
+		if (found && !memcmp(id, ids, id_size)) {
+			pr_warn(CF_NAME ": ignoring the slave, as it looks like the master\n");
+			continue;
+		}
+		found++;
+	}
+
+	if (!found) {
+		pr_info(CF_NAME ": no cards\n");
+		err = -ENODEV;
+		goto free_ids;
+	}
+
 	cf_major = register_blkdev(0, CF_NAME);
-	if (cf_major < 0)
-		return cf_major;
+	if (cf_major < 0) {
+		err = cf_major;
+		goto free_ids;
+	}
 
 	err = blk_mq_alloc_sq_tag_set(&cf_tag_set, &cf_mq_ops, 8, BLK_MQ_F_BLOCKING);
 	if (err)
 		goto unregister;
 
-	cf_disk = blk_mq_alloc_disk(&cf_tag_set, &lim, NULL);
-	if (IS_ERR(cf_disk)) {
-		err = PTR_ERR(cf_disk);
-		goto free_tags;
+	for (int i = 0; i < found; i++) {
+		err = cf_add_card(&cf_cards[i], i, ids + i * ATA_ID_WORDS);
+		if (!err)
+			added++;
+	}
+	if (added) {
+		err = 0;
+		goto free_ids;
 	}
 
-	cf_disk->major = cf_major;
-	cf_disk->first_minor = 0;
-	cf_disk->minors = CF_MINORS;
-	cf_disk->fops = &cf_fops;
-	strscpy(cf_disk->disk_name, "cfa", DISK_NAME_LEN);
-	set_capacity(cf_disk, sectors);
-
-	pr_info(CF_NAME ": cfa: '%s', %u MB%s\n", model, sectors / 2048,
-		cache ? ", write cache on" : "");
-
-	err = add_disk(cf_disk);
-	if (err)
-		goto put_disk;
-
-	return 0;
-
-put_disk:
-	put_disk(cf_disk);
-free_tags:
 	blk_mq_free_tag_set(&cf_tag_set);
 unregister:
 	unregister_blkdev(cf_major, CF_NAME);
+free_ids:
+	kfree(ids);
 	return err;
 }
 device_initcall(sbc3_cf_init);
