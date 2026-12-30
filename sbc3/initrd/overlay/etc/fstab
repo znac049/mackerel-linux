@@ -1,0 +1,11 @@
+# What else to mount at boot, once the root's been checked. An ext2 one is
+# checked first if its last number is 2.
+#
+# device	directory	type	options		dump	check
+#/dev/cfa1	/boot		vfat	defaults	0	0
+#/dev/cfb2	/data		ext2	defaults	0	2
+
+# Swap can be a partition, or a file. To make a file of 16 MB:
+#	dd if=/dev/zero of=/swapfile bs=64k count=256
+#	chmod 600 /swapfile; mkswap /swapfile; swapon /swapfile
+#/swapfile	none		swap	defaults	0	0

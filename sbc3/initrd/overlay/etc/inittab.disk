@@ -1,0 +1,11 @@
+# The installed system's /etc/inittab (update-root puts it there). The
+# ramdisk's has a shell in place of a login.
+::sysinit:/etc/rcS
+# A login on the console: the screen, or SER1 (ttyXR0). cttyhack finds out
+# which, as Ctrl-C needs its real name.
+::respawn:/bin/cttyhack /sbin/getty 0 -
+# With the screen, this gives another login on Alt-F2 (Alt-F1 goes back)
+#tty2::respawn:/sbin/getty 0 tty2 linux
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/swapoff -a
+::shutdown:/bin/umount -a -r

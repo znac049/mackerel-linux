@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Build a small ramdisk for the SBC-3: a static BusyBox and pppd, and
+# Build a small ramdisk for the SBC-3: a static BusyBox, pppd and e2fsck, and
 # the files in overlay/. Nothing here needs root.
 #
 #	sbc3/initrd/build.sh			(from anywhere)
@@ -8,8 +8,8 @@
 # Build the kernel first: this uses its tools and headers. If it was built
 # with O=<dir>, set KBUILD_OUTPUT=<dir> here too.
 #
-# The first run fetches and builds musl (the C library), BusyBox and pppd, in
-# out/. Later runs only rebuild what's changed. Delete out/ to start again.
+# The first run fetches and builds musl (the C library), BusyBox, pppd and
+# e2fsck, in out/. Later runs only rebuild what's changed. Delete out/ to start again.
 #
 # Needs: gcc-m68k-linux-gnu git make gcc rsync gzip
 #	 autoconf automake libtool pkg-config (for pppd)
@@ -22,6 +22,8 @@ BUSYBOX_REPO=https://github.com/mirror/busybox
 BUSYBOX_COMMIT=371fe9f71d445d18be28c82a2a6d82115c8af19d
 PPP_REPO=https://github.com/ppp-project/ppp
 PPP_COMMIT=9f612dc02c34509f062ed63b60bcc7e937e25178	# 2.5.2
+E2FS_REPO=https://github.com/tytso/e2fsprogs
+E2FS_COMMIT=c3cce4a07efefc62bc7fc57a678cb870af27d0f2	# 1.47.2
 
 here=$(cd "$(dirname "$0")" && pwd)
 linux=$(cd "$here/../.." && pwd)
@@ -113,18 +115,47 @@ if [ ! -x "$out/pppd" ]; then
 	) > "$out/ppp.log" 2>&1 || { echo "Failed: see $out/ppp.log" >&2; exit 1; }
 fi
 
+if [ ! -x "$out/e2fsck" ]; then
+	fetch "$out/e2fsprogs" $E2FS_REPO $E2FS_COMMIT
+	echo "Building e2fsck..."
+	(
+		mkdir -p "$out/e2fsprogs/build"
+		cd "$out/e2fsprogs/build"
+		# musl's lseek is 64-bit, and lseek64 is only a macro for it
+		ac_cv_func_lseek64=yes ../configure --host=m68k-linux-gnu \
+			CC="$sysroot/bin/musl-gcc" BUILD_CC=gcc \
+			CFLAGS="-m68030 -Os -ffunction-sections -fdata-sections -D_LARGEFILE64_SOURCE" \
+			LDFLAGS="-static -Wl,--gc-sections" \
+			--disable-nls --disable-tdb --disable-mmp --disable-debugfs \
+			--disable-imager --disable-resizer --disable-defrag \
+			--disable-fuse2fs --disable-uuidd --disable-backtrace \
+			--disable-bmap-stats --disable-testio-debug --disable-tls \
+			--disable-rpath --disable-fsck --without-pthread \
+			--without-libarchive --with-crond-dir=no \
+			--with-systemd-unit-dir=no --with-udev-rules-dir=no
+		make -j"$jobs" libs
+		make -j"$jobs" -C e2fsck e2fsck
+		m68k-linux-gnu-strip -o "$out/e2fsck" e2fsck/e2fsck
+	) > "$out/e2fsck.log" 2>&1 || { echo "Failed: see $out/e2fsck.log" >&2; exit 1; }
+fi
+
 echo "Making the ramdisk..."
 rm -rf "$root"
-for dir in bin sbin usr/bin usr/sbin dev proc sys tmp etc mnt root; do
+for dir in bin sbin usr/bin usr/sbin dev proc sys tmp etc mnt root home; do
 	mkdir -p "$root/$dir"
 done
 cp "$out/busybox/busybox" "$root/bin/"
 cp "$out/pppd" "$root/usr/sbin/"
+cp "$out/e2fsck" "$root/sbin/"
 while read -r link; do
 	[ "$link" = /bin/busybox ] || ln -sf /bin/busybox "$root$link"
 done < "$out/busybox/busybox.links"
 ln -s /sbin/init "$root/init"
 cp -R "$here/overlay/." "$root/"
+# git doesn't keep these. (BusyBox gives root's powers up, except for su and
+# the like.)
+chmod 600 "$root/etc/shadow"
+chmod 4755 "$root/bin/busybox"
 
 # Everything belongs to root, and /dev/console has to be there from the start
 # (init's log goes to tty5 when the console is the screen)

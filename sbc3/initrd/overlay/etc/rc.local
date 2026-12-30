@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run at the end of booting. This is for your own commands: update-root
+# doesn't change it.
+
+# To have networking from the start (see pon), uncomment this
+#pon &

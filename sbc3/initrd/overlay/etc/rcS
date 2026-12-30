@@ -1,16 +1,75 @@
 #!/bin/sh
-# Run once, at boot. The root is either the ramdisk or a partition.
+# Run once, at boot. The root is either the ramdisk or a partition. Put your
+# own commands in rc.local, as update-root replaces this.
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
 [ -c /dev/null ] || mount -t devtmpfs none /dev
 mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t tmpfs none /tmp
-hostname sbc3
-ifconfig lo up
 # The keyboard on SER2 is a UK one: remove this for US
 [ -c /dev/tty0 ] && loadkmap < /etc/uk.bmap
+
+# Check a filesystem, if it wasn't unmounted properly or it's been a while.
+# This fails if it can't be used as it is.
+check() {
+	status=0
+	grep -qw nofsck /proc/cmdline && return
+	e2fsck -p -C 0 "$1"
+	status=$?
+	[ $status -lt 2 ]
+}
+
+# Check the root while it's read-only, which it is without "rw" on the
+# kernel's command line. Linux can't carry on with it if that changed
+# anything. A full check of a big partition takes minutes: "nofsck" on the
+# command line puts it off.
+root=
+while read -r dev dir type options rest; do
+	[ "$dir" = / ] && root=$options
+done < /proc/mounts
+rootdev=$(sed -n 's,^.*\broot=\(/dev/[^ ]*\).*$,\1,p' /proc/cmdline)
+
+if [ -b "$rootdev" ]; then
+	case $root in
+	ro*)
+		if ! check "$rootdev"; then
+			if [ $status -ge 4 ]; then
+				echo
+				echo "*** $rootdev needs repairing by hand: run e2fsck $rootdev"
+				echo "*** then exit, to reboot"
+				setsid cttyhack /bin/sh -l
+			else
+				echo "*** $rootdev has been repaired: rebooting"
+			fi
+			sync
+			reboot -f
+		fi
+		mount -o remount,rw / ;;
+	*)
+		echo "$rootdev wasn't checked: take rw off the kernel's command line" ;;
+	esac
+
+	while read -r dev dir type options dump pass; do
+		case $dev:$type:$dir in
+		\#*|:*|*:swap:*|*:/)
+			continue ;;
+		esac
+		if [ "$type" = ext2 ] && [ "${pass:-0}" != 0 ] && ! check "$dev"; then
+			echo "*** $dev isn't mounted: it needs e2fsck $dev"
+			continue
+		fi
+		mount "$dir"
+	done < /etc/fstab
+	swapon -a
+fi
+
+hostname "$(cat /etc/hostname)"
+ifconfig lo up
+
 echo
 echo "Linux $(uname -r) on the $(sed -n "s,^Model:[[:space:]]*,,p" /proc/hardware)"
 echo
 
-# To have networking from the start (see pon), uncomment this
-#pon &
+/etc/rc.local

@@ -4,7 +4,8 @@
 #	update-root /dev/cfa3
 #
 # Nothing else on the card changes. Any of /etc's files that are different
-# are kept, as <name>.old, and passwd and group aren't touched.
+# are kept, as <name>.old. The ones that are yours to change aren't touched:
+# passwd, shadow, group, hosts, hostname, fstab and rc.local.
 
 dev=$1
 to=/tmp/root
@@ -29,26 +30,33 @@ cd /
 set -e
 trap 'cd /; umount $to; echo "update-root: failed" >&2' EXIT
 
-find bin sbin usr var etc -type d | while read -r d; do
+find bin sbin usr var etc home -type d | while read -r d; do
 	mkdir -p "$to/$d"
 done
 # (as new files, so that one that's cut short doesn't replace the old)
 find bin sbin usr etc -type f | while read -r f; do
-	cmp -s "$f" "$to/$f" && continue
+	t=$f
 	case $f in
-	etc/passwd|etc/group)
+	etc/inittab)
+		continue ;;		# that's for the ramdisk
+	etc/inittab.disk)
+		t=etc/inittab ;;
+	etc/passwd|etc/shadow|etc/group|etc/hosts|etc/hostname|etc/fstab|etc/rc.local)
 		[ -f "$to/$f" ] && continue ;;
-	etc/*)	if [ -f "$to/$f" ]; then
-			mv "$to/$f" "$to/$f.old"
-			echo "/$f (the old one is $f.old)"
-		else
-			echo "/$f"
-		fi ;;
-	*)	echo "/$f" ;;
 	esac
-	cp -p "$f" "$to/$f.new"
-	cmp "$f" "$to/$f.new"
-	mv "$to/$f.new" "$to/$f"
+	cmp -s "$f" "$to/$t" && continue
+	cp -p "$f" "$to/$t.new"
+	cmp "$f" "$to/$t.new"
+	case $t in
+	etc/*)	if [ -f "$to/$t" ]; then
+			mv "$to/$t" "$to/$t.old"
+			echo "/$t (the old one is $t.old)"
+		else
+			echo "/$t"
+		fi ;;
+	*)	echo "/$t" ;;
+	esac
+	mv "$to/$t.new" "$to/$t"
 done
 find bin sbin usr var etc -type l | while read -r l; do
 	ln -sfn "$(readlink "$l")" "$to/$l"
