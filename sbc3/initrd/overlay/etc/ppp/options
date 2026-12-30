@@ -11,6 +11,8 @@ ipcp-accept-remote
 defaultroute
 usepeerdns
 noccp
+# The router offers to compress TCP headers, but then TCP hangs
+novj
 # Notice if the other end goes away
 lcp-echo-interval 30
 lcp-echo-failure 4
