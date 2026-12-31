@@ -1,0 +1,76 @@
+--- a/declaration.c
++++ b/declaration.c
+@@ -2967,6 +2967,10 @@
+       fnc->flags|=DEFINED;
+     }
+ 
++    /* the file may call alloca(), which needs the frame-pointer too */
++    if(FPVLA_REG&&find_ext_var("__allocvla"))
++      regs[FPVLA_REG]=regused[FPVLA_REG]=regsa[FPVLA_REG]=regscratch[FPVLA_REG]=1;
++
+     /* Generate intermediate code for function */
+     compound_statement();
+ 
+@@ -3001,6 +3005,17 @@
+     /* backpatch code for jumps out of vla-scope if necessary */
+     if(vlas)
+       vla_jump_fix();
++    /* does this function call alloca()? */
++    {
++      IC *p;
++      for(p=first_ic;p;p=p->next){
++        if(p->code==CALL&&(p->q1.flags&(VAR|DREFOBJ))==VAR&&!strcmp(p->q1.v->identifier,"__allocvla")){
++          vlas=1;
++          if(!v->fi) v->fi=new_fi();
++          v->fi->flags|=USES_VLA;
++        }
++      }
++    }
+     if(cross_module){
+       if(!v->fi) v->fi=new_fi();
+       v->fi->statics=first_var[0];
+--- a/machines/m68k/machine.c
++++ b/machines/m68k/machine.c
+@@ -1031,6 +1031,14 @@
+             size+=4;
+         }
+     }
++    if(vlas&&!cf){
++      /* a7 may have moved (alloca, or a jump out of an array's scope), so */
++      /* go to where the registers were saved */
++      int saved=size;
++      for(i=fp0;i<=fp7;i++)
++	if((((regused[i]&&!regscratch[i])||((v->tattr&INTERRUPT)&&BTST(regs_modified,i)))&&!regsa[i])) saved+=12;
++      emit(f,"\tlea\t(%ld,%s),%s\n",-(loff+saved),mregnames[fbp],mregnames[sp]);
++    }
+     if(pushflag){
+       emit(f,"\taddq.%c\t#4,%s\n",cf?'l':'w',mregnames[sp]);
+       if(v->tattr&INTERRUPT) ierror(0);
+@@ -4607,6 +4615,11 @@
+       if(p->z.reg){
+ 	move(f,&p->q1,0,0,p->z.reg,p->typf);
+ 	BSET(regs_modified,p->z.reg);
++	if(ELF&&ISPOINTER(t)&&p->z.reg==d0){
++	  /* gcc expects a pointer in a0, when it calls this */
++	  emit(f,"\tmove.l\t%s,%s\n",mregnames[d0],mregnames[a0]);
++	  BSET(regs_modified,a0);
++	}
+ 	if(v->tattr&AMIINTERRUPT){
+ 	  /* if necessary, set condition-codes */
+ 	  if(p->z.reg!=d0) ierror(0);
+--- a/main.c
++++ b/main.c
+@@ -125,11 +125,11 @@
+     if(i>=err_num) error(159,i);
+     if(i<0){
+       for(i=0;i<err_num;i++)
+-        if(!(err_out[i].flags&(ANSIV|FATAL)))
++        if(!(err_out[i].flags&(ERROR|FATAL)))
+     err_out[i].flags|=DONTWARN;
+       return;
+     }
+-    if(err_out[i].flags&(ANSIV|FATAL)) error(160,i);
++    if(err_out[i].flags&(ERROR|FATAL)) error(160,i);
+     err_out[i].flags|=DONTWARN;
+     p=strchr(p+1,',');
+   } while(p);

@@ -144,7 +144,21 @@ extern int m68k_virt_to_node_shift;
 #define ARCH_PFN_OFFSET (m68k_memory[0].addr >> PAGE_SHIFT)
 
 #define virt_addr_valid(kaddr)	((unsigned long)(kaddr) >= PAGE_OFFSET && (unsigned long)(kaddr) < (unsigned long)high_memory)
+
+#ifdef CONFIG_SINGLE_MEMORY_CHUNK
 #define pfn_valid(pfn)		virt_addr_valid(pfn_to_virt(pfn))
+#else
+/* The memory map for the gaps between chunks is freed, so they aren't valid */
+#define pfn_valid pfn_valid
+static inline int pfn_valid(unsigned long pfn)
+{
+	for (int i = 0; i < m68k_num_memory; i++)
+		if (pfn - (m68k_memory[i].addr >> PAGE_SHIFT) <
+		    m68k_memory[i].size >> PAGE_SHIFT)
+			return 1;
+	return 0;
+}
+#endif
 
 #endif /* __ASSEMBLER__ */
 

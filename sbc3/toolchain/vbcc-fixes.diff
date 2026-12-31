@@ -1,0 +1,88 @@
+--- a/declaration.c
++++ b/declaration.c
+@@ -1443,6 +1443,7 @@
+     else if(!strcmp("union",ctok->name)) fl=1;
+     else if(!strcmp("unsigned",ctok->name)) fl=1;
+     else if(!strcmp("void",ctok->name)) fl=1;
++    else if(!strcmp("_Bool",ctok->name)) fl=1;
+     else if(!strcmp("volatile",ctok->name)) fl=1;
+     else if(/*!(c_flags[7]&USEDFLAG)&&*/!strcmp("__reg",ctok->name)) fl=1;
+     else if(/*!(c_flags[7]&USEDFLAG)&&*/!strcmp("__attr",ctok->name)) fl=1;
+--- a/machines/m68k/machine.c
++++ b/machines/m68k/machine.c
+@@ -4654,7 +4654,7 @@
+ 	  emit(f,"\tadd.l\t#%ld,%s\n",(long)(8+zm2l(va_offset(v)))+(PROFILER?16:0),mregnames[d0]);
+ 	}else{
+ 	  emit(f,"\tmove.l\t%s,%s\n",mregnames[sp],mregnames[d0]);
+-	  emit(f,"\tadd.l\t#%s%d+%ld,%s\n",labprefix,offlabel,(long)(4+zm2l(va_offset(v)))+loff+(PROFILER?16:0),mregnames[d0]);
++	  emit(f,"\tadd.l\t#%s%d+%ld,%s\n",labprefix,offlabel,(long)(4+zm2l(va_offset(v)))+loff-stackoffset+(PROFILER?16:0),mregnames[d0]);
+ 	}
+ 	BSET(regs_modified,d0);
+ 	continue;
+@@ -5147,7 +5147,7 @@
+ 	    emit(f,"\tpublic\t__l%s\n\tjsr\t__l%s\n",fname,fname);
+ 	  }
+ 	  emit(f,"\taddq.%s\t#8,%s\n",strshort[1],mregnames[sp]);
+-	  if(c==MOD) emit(f,"\tmove.l\td1,d0\n");
++	  if(c==MOD) emit(f,"\tmove.l\t%s,%s\n",mregnames[d1],mregnames[d0]);
+ 	  pop(8);
+ 	  restoreregsa(f,p);
+ 	  move(f,0,d0,&p->z,0,t);
+--- a/machines/m68k/machine.h
++++ b/machines/m68k/machine.h
+@@ -93,13 +93,13 @@
+ #define JUMP_TABLE_DENSITY 0.8
+ #define JUMP_TABLE_LENGTH 8
+ 
+-/* support for variable-length arrays */
++/* support for variable-length arrays (register names as with -elf) */
+ #define ALLOCVLA_REG 9
+-#define ALLOCVLA_INLINEASM "\taddq.l\t#3,d0\n\tand.b\t#252,d0\n\tsub.l\td0,a7\n\tmove.l\ta7,d0"
++#define ALLOCVLA_INLINEASM "\taddq.l\t#3,%d0\n\tand.b\t#252,%d0\n\tsub.l\t%d0,%a7\n\tmove.l\t%a7,%d0"
+ #define FREEVLA_REG 0
+ /* TODO: find a better solution some time */
+-#define FREEVLA_INLINEASM "\tmove.l\t(a7),a7\n\tsubq.l\t#4,a7"
+-#define OLDSPVLA_INLINEASM "\tmove.l\ta7,d0"
++#define FREEVLA_INLINEASM "\tmove.l\t(%a7),%a7\n\tsubq.l\t#4,%a7"
++#define OLDSPVLA_INLINEASM "\tmove.l\t%a7,%d0"
+ #define FPVLA_REG 6
+ 
+ /* We use builtin libcalls for some operations */
+--- a/parse_expr.c
++++ b/parse_expr.c
+@@ -900,7 +900,7 @@
+     s++;
+   }
+   if(*s=='.'||*s=='e'||*s=='E'||*s=='p'||*s=='P'){
+-    int hex=0;
++    int hex=0;char *start=merk;
+     if(c99&&*merk=='0'&&(merk[1]=='x'||merk[1]=='X'))
+       hex=1;
+     /*  Fliesskommakonstante, ignoriert vorher berechneten Wert, falls er   */
+@@ -972,6 +972,8 @@
+       }
+     }else
+       if(hex) error(75);
++    /* that isn't right to the last bit, but strtod() is */
++    if(!hex) db=d2zld(strtod(start,0));
+     new->ntyp->flags=DOUBLE;
+     if(*s=='f'||*s=='F'){
+       new->ntyp->flags=FLOAT;s++;
+--- a/type_expr.c
++++ b/type_expr.c
+@@ -787,11 +787,13 @@
+ 
+   if(f==ADD){
+     if(p->left->flags==ADDRESSS||p->left->flags==ADDRESSA||p->left->flags==ADDRESSS){
+-      zmax sz=szof(p->left->left->ntyp);
++      /* szof() doesn't know how long a variable-length array is */
++      zmax sz=is_vlength(p->left->left->ntyp)?Z0:szof(p->left->left->ntyp);
+       shorttyp=best_addi2pt(sz);
+     }
+     if((p->left->ntyp->flags&NQ)==ARRAY){
+-      zmax sz=szof(p->left->ntyp);
++      /* szof() doesn't know how long a variable-length array is */
++      zmax sz=is_vlength(p->left->ntyp)?Z0:szof(p->left->ntyp);
+       shorttyp=best_addi2pt(sz);
+       if(shorttyp){
+ 	np new=new_node();
