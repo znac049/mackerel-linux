@@ -19,13 +19,10 @@
 #include "fp_emu.h"
 #include "fp_log.h"
 
-static const struct fp_ext fp_one = {
-	.exp = 0x3fff,
-};
-
 struct fp_ext *fp_fsqrt(struct fp_ext *dest, struct fp_ext *src)
 {
-	struct fp_ext tmp, src2;
+	unsigned long long bits, root, rem, trial;
+	unsigned int remhi, trialhi;
 	int i, exp;
 
 	dprint(PINSTR, "fsqrt\n");
@@ -47,51 +44,63 @@ struct fp_ext *fp_fsqrt(struct fp_ext *dest, struct fp_ext *src)
 	 * sqrt(m*2^e) =
 	 *		 sqrt(2*m) * 2^(p)	, if e = 2*p + 1
 	 *
-	 * So we use the last bit of the exponent to decide whether to
-	 * use the m or 2*m.
-	 *
-	 * Since only the fractional part of the mantissa is stored and
-	 * the integer part is assumed to be one, we place a 1 or 2 into
-	 * the fixed point representation.
+	 * The mantissa is a 64 bit integer with its top bit set, so the
+	 * integer square root of m * 2^63 (or of m * 2^64, if e is odd) is
+	 * the mantissa of the result, all 64 bits of it.  It is worked out a
+	 * bit at a time, as on paper.  What remains then says how to round.
 	 */
-	exp = dest->exp;
-	dest->exp = 0x3FFF;
-	if (!(exp & 1))		/* lowest bit of exponent is set */
-		dest->exp++;
-	fp_copy_ext(&src2, dest);
+	exp = dest->exp - 0x3FFF;
+	bits = dest->mant.m64;
+	root = 0;
+	rem = 0;
+	remhi = 0;
 
-	/*
-	 * The taylor row around a for sqrt(x) is:
-	 *	sqrt(x) = sqrt(a) + 1/(2*sqrt(a))*(x-a) + R
-	 * With a=1 this gives:
-	 *	sqrt(x) = 1 + 1/2*(x-1)
-	 *		= 1/2*(1+x)
-	 */
-	/* It is safe to cast away the constness, as fp_one is normalized */
-	fp_fadd(dest, (struct fp_ext *)&fp_one);
-	dest->exp--;		/* * 1/2 */
+	if (!(exp & 1)) {
+		/* m * 2^63: the first pair of bits is 0 and the top one of m */
+		rem = bits >> 63;
+		bits <<= 1;
+	} else {
+		rem = bits >> 62;
+		bits <<= 2;
+	}
+	/* the first pair is 1, 2 or 3, so the first bit of the root is 1 */
+	root = 1;
+	rem -= 1;
 
-	/*
-	 * We now apply the newton rule to the function
-	 *	f(x) := x^2 - r
-	 * which has a null point on x = sqrt(r).
-	 *
-	 * It gives:
-	 *	x' := x - f(x)/f'(x)
-	 *	    = x - (x^2 -r)/(2*x)
-	 *	    = x - (x - r/x)/2
-	 *          = (2*x - x + r/x)/2
-	 *	    = (x + r/x)/2
-	 */
-	for (i = 0; i < 9; i++) {
-		fp_copy_ext(&tmp, &src2);
-
-		fp_fdiv(&tmp, dest);
-		fp_fadd(dest, &tmp);
-		dest->exp--;
+	/* the remainder is at most twice the root, so 64 bits will do at first */
+	for (i = 1; i < 62; i++) {
+		rem = (rem << 2) | (bits >> 62);
+		bits <<= 2;
+		trial = (root << 2) | 1;
+		root <<= 1;
+		if (rem >= trial) {
+			rem -= trial;
+			root |= 1;
+		}
+	}
+	for (; i < 64; i++) {
+		remhi = (remhi << 2) | (unsigned int)(rem >> 62);
+		rem = (rem << 2) | (bits >> 62);
+		bits <<= 2;
+		trialhi = (unsigned int)(root >> 62);
+		trial = (root << 2) | 1;
+		root <<= 1;
+		if (remhi > trialhi || (remhi == trialhi && rem >= trial)) {
+			remhi -= trialhi + (rem < trial);
+			rem -= trial;
+			root |= 1;
+		}
 	}
 
-	dest->exp += (exp - 0x3FFF) / 2;
+	dest->mant.m64 = root;
+	/* (this has to round down, for numbers less than 1) */
+	dest->exp = 0x3FFF + (exp >> 1);
+
+	/* a root is never exactly half way between two numbers */
+	if (remhi || rem > root)
+		dest->lowmant = 0xc0;
+	else
+		dest->lowmant = rem ? 0x40 : 0;
 
 	return dest;
 }

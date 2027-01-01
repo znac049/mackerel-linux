@@ -8,6 +8,9 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc none /proc
 mount -t sysfs none /sys
 mount -t tmpfs none /tmp
+# Terminals for people who log in over the network
+mkdir -p /dev/pts
+mount -t devpts -o gid=0,mode=620 none /dev/pts
 # The keyboard on SER2 is a UK one: remove this for US
 [ -c /dev/tty0 ] && loadkmap < /etc/uk.bmap
 

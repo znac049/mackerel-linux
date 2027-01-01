@@ -1,0 +1,62 @@
+.TH TEST 1 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+test, [ \- check files and compare values
+.SH SYNOPSIS
+.BI test " expression"
+.br
+.BI "[ " "expression" " ]"
+.SH DESCRIPTION
+The exit status is 0 if the expression is true, or 1 if it isn't, for
+.BR if " and " while
+in the shell.
+.TP
+.BI \-e " file"
+It exists.
+.BR \-f :
+it's an ordinary file.
+.BR \-d :
+a directory.
+.BR \-L :
+a symbolic link.
+.BR \-b ", " \-c ", " \-p ", " \-S :
+a block or character device, pipe or socket
+.TP
+.BI \-s " file"
+It isn't empty
+.TP
+.BI \-r " file"
+It can be read.
+.BR \-w :
+written.
+.BR \-x :
+run
+.TP
+.IB a " \-nt " b
+File a is newer than b.
+.BR \-ot :
+older
+.TP
+.BI \-n " string"
+It isn't empty.
+.BR \-z :
+it is
+.TP
+.IB a " = " b
+The strings are the same.
+.BR != :
+they aren't
+.TP
+.IB a " \-eq " b
+The numbers are equal. Also
+.BR \-ne ", " \-lt ", " \-le ", " \-gt ", " \-ge
+.TP
+.BI "! " expression
+It's false
+.SH EXAMPLES
+.nf
+if [ \-f /etc/rc.local ]; then echo yes; fi
+[ "$x" \-gt 5 ] && echo big
+.fi
+.SH SEE ALSO
+.BR sh (1),
+.BR expr (1)

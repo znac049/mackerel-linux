@@ -59,6 +59,10 @@ find bin sbin usr etc -type f | while read -r f; do
 	mv "$to/$t.new" "$to/$t"
 done
 find bin sbin usr var etc -type l | while read -r l; do
+	case $(readlink "$to/$l") in
+	*/busybox-*)
+		continue ;;		# a fuller one, from sbc3/userland
+	esac
 	ln -sfn "$(readlink "$l")" "$to/$l"
 done
 

@@ -1,0 +1,46 @@
+#!/usr/bin/awk -f
+# Make a manual page for each of BusyBox's commands, from docs/busybox.pod:
+#
+#	busybox-pages -v dir=<directory> -v note=<text> busybox.pod
+
+function finish() {
+	if (!name)
+		return
+	while (n && text[n] == "")
+		n--
+	file = dir "/" page(name) ".1"
+	printf ".TH %s 1 \"\" BusyBox\n.SH NAME\n%s \\- %s\n", \
+		toupper(name), quote(name), quote(what ? what : "a BusyBox command") > file
+	printf ".SH SYNOPSIS\n.nf\n%s.fi\n.SH DESCRIPTION\n.nf\n", usage > file
+	for (i = 1; i <= n; i++)
+		print quote(text[i]) > file
+	printf ".fi\n.SH NOTES\n%s\n", quote(note) > file
+	close(file)
+}
+function page(s) {
+	return s == "[" ? "test-bracket" : s
+}
+function quote(s) {
+	gsub(/\\/, "\\e", s)
+	gsub(/-/, "\\-", s)
+	if (s ~ /^[.']/)
+		s = "\\&" s
+	return s
+}
+/^=item B<.*>$/ {
+	finish()
+	name = substr($0, 9, length($0) - 9)
+	usage = what = ""
+	n = state = 0
+	delete text
+	next
+}
+/^=/ { finish(); name = ""; next }
+!name { next }
+state == 0 && /^$/ { next }
+state == 0 { state = 1 }
+state == 1 && /^$/ { state = 2; next }
+state == 1 { usage = usage quote($0) "\n"; next }
+state == 2 && !what && !/^[ \t]/ && !/^$/ { what = $0; sub(/[.:]$/, "", what) }
+{ if (n || $0 != "") text[++n] = $0 }
+END { finish() }

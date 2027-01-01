@@ -1,0 +1,9 @@
+# nano's settings: see "man nanorc". Your own go in ~/.nanorc.
+
+# Say where the cursor is
+set constantshow
+# Keep a new line's indent the same as the last one's
+set autoindent
+# Colours, for C and the like. They slow it down in big files: put a # in
+# front of this if it's too slow.
+include "/usr/share/nano/*.nanorc"

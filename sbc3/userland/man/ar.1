@@ -1,0 +1,44 @@
+.TH AR 1 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+ar \- make and look in libraries
+.SH SYNOPSIS
+.B ar
+.IR operation [ modifiers ]
+.I library.a
+.RI [ file ...]
+.SH DESCRIPTION
+For a library to link programs with:
+.PP
+.nf
+cc \-c one.c two.c
+ar rcs libmine.a one.o two.o
+cc prog.c \-L. \-lmine
+.fi
+.TP
+.B r
+Add files, in place of any already there with the same name
+.TP
+.B t
+List what's in it
+.TP
+.B x
+Extract files
+.TP
+.B d
+Delete files from it
+.TP
+.B p
+Print files
+.PP
+With
+.BR r ,
+.B c
+makes a new library without saying so, and
+.B s
+is accepted, for an index that
+.BR cc (1)
+doesn't need. With any of them,
+.B v
+says what it's doing.
+.SH SEE ALSO
+.BR cc (1)

@@ -104,6 +104,10 @@ struct fp_ext *fp_fadd(struct fp_ext *dest, struct fp_ext *src)
 			dest->sign = !dest->sign;
 		} else
 			fp_submant(dest, dest, src);
+
+		/* x - x is +0, whatever x's sign, unless rounding down */
+		if (!dest->mant.m64 && !dest->lowmant)
+			dest->sign = FPDATA->rnd == FPCR_ROUND_RM;
 	}
 
 	return dest;
@@ -507,7 +511,7 @@ static void fp_roundint(struct fp_ext *dest, int mode)
 				return;
 			break;
 		case 0x401e:
-			if (oldmant.m32[1] & 0x80000000)
+			if (!(oldmant.m32[1] & 0x80000000))
 				return;
 			if (oldmant.m32[0] & 1)
 				break;

@@ -1,0 +1,116 @@
+.TH CC 1 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+cc, c99 \- compile and link C programs
+.SH SYNOPSIS
+.B cc
+.RI [ option ...]
+.IR file ...
+.SH DESCRIPTION
+.B cc
+runs vbcc, vasm and vlink. It compiles files ending in
+.IR .c ,
+assembles
+.IR .s ,
+.I .S
+and
+.IR .asm ,
+and links the results with any other files
+.RI ( .o
+and
+.IR .a )
+and the C library, to make
+.IR a.out .
+Programs are static.
+.TP
+.B \-c
+Compile, but don't link: the results are in
+.I .o
+files
+.TP
+.B \-S
+Compile to assembler, in
+.I .s
+files
+.TP
+.B \-E
+Only preprocess, to the screen
+.TP
+.BI \-o " file"
+Name the output
+.TP
+.BR \-O ", " \-O1 ", " \-O2 ", " \-O3
+Optimise. They're all the same (vbcc's
+.BR \-O=991 )
+.TP
+.B \-Os
+Optimise, for size
+.TP
+.BI \-O= n
+Pass this on to vbcc.
+.B \-O=1023
+is the most it can do: it takes many times as long, and gets some programs
+wrong.
+.TP
+.BI \-I dir
+Look for headers here
+.TP
+.BI \-D name\fR[\fB=\fIvalue\fR]
+Define a macro
+.TP
+.BI \-L dir
+Look for libraries here
+.TP
+.BI \-l name
+Link with
+.IR lib name .a
+.TP
+.B \-s
+Leave out the symbols
+.TP
+.BR \-std=c89 ", " \-ansi
+C89, instead of C99
+.TP
+.B \-w
+No warnings
+.TP
+.B \-Werror
+Make warnings errors
+.TP
+.B \-funsigned\-char
+Plain char is unsigned
+.TP
+.B \-nostdlib
+Don't link with the C library
+.TP
+.BI \-Wc, option \fR,\ \fB\-Wa, option \fR,\ \fB\-Wl, option
+Pass an option to vbcc, vasm or vlink
+.TP
+.B \-k
+Keep the intermediate files
+.TP
+.B \-v
+Show each command as it's run
+.PP
+It ignores
+.BR \-g ,
+and gcc's other
+.BR \-W ,
+.B \-f
+and
+.B \-m
+options.
+.SH FILES
+.TP
+.I /usr/include
+The headers
+.TP
+.I /usr/lib
+The libraries
+.SH BUGS
+Comparing with a NaN can go wrong: use
+.BR isnan (3).
+There's no C11, C++, _Complex or wide strings. long double is the same as
+double.
+.SH SEE ALSO
+.BR make (1),
+.BR strip (1)

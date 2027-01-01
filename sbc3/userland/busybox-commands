@@ -1,0 +1,16 @@
+# What the fuller BusyBox has. The first lot take the place of the ramdisk's
+# smaller ones, which have few options.
+REPLACE cp cut date dd df diff du find free grep head kill killall ls md5sum
+REPLACE more nc netstat ps rm route sed sort stty tail tar top touch tr uname
+REPLACE uptime vi wc wget which
+
+ADD [ awk base64 basename bc blkid bunzip2 bzcat bzip2 cal chattr chgrp
+ADD chroot comm cpio crond crontab dc dirname dos2unix ed egrep expand expr
+ADD factor fallocate fgrep flock fold fsync fuser getopt groups hd hexedit
+ADD hostid httpd install iostat killall5 logger logread losetup lsattr lsof
+ADD microcom mkfifo mkpasswd mktemp mountpoint mpstat nice nl nohup nproc
+ADD ntpd od paste patch pgrep pkill pmap printenv printf pstree realpath
+ADD renice resize rev run-parts script sha1sum sha256sum sha512sum shuf split
+ADD stat strings sum sysctl syslogd tac tee timeout traceroute tree truncate
+ADD tsort unexpand uniq unix2dos unlink unxz unzip usleep uudecode uuencode
+ADD watch whois xargs xxd xzcat zcat

@@ -1,0 +1,20 @@
+.TH UPDATE\-ROOT 8 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+update\-root \- update the system on a card to the ramdisk's
+.SH SYNOPSIS
+.B update\-root
+.I device
+.SH DESCRIPTION
+Boot from a new ramdisk, and run this with the partition your system is on,
+such as
+.IR /dev/cfa1 .
+It copies what's in the ramdisk there, and changes nothing else.
+.PP
+It keeps any of the files in
+.I /etc
+that were different, with
+.I .old
+on the end of their names. It doesn't touch the ones that are yours to change:
+passwd, shadow, group, hosts, hostname, fstab and rc.local.
+.SH SEE ALSO
+.BR e2fsck (8)

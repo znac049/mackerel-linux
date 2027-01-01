@@ -1,0 +1,31 @@
+.TH SSHD 8 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+sshd \- let people log in over the network
+.SH SYNOPSIS
+.B sshd
+.RI [ option ...]
+.SH DESCRIPTION
+.B sshd
+starts Dropbear's SSH server in the background, and the first time makes the
+key that identifies this computer. Any options are passed to
+.BR dropbear (8):
+.B \-s
+allows only keys, not passwords.
+.PP
+Nobody can log in with an empty password. Set one with
+.BR passwd (1),
+or put the public key of the computer you'll log in from in
+.IR ~/.ssh/authorized_keys .
+.SH FILES
+.TP
+.I /etc/rc.local
+Put "sshd" here to have it from boot
+.TP
+.I /etc/dropbear
+This computer's key
+.TP
+.I ~/.ssh/authorized_keys
+Who can log in without a password
+.SH SEE ALSO
+.BR dropbear (8),
+.BR ssh\-key (1)

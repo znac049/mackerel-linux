@@ -4,3 +4,11 @@
 for dns in $DNS1 $DNS2; do
 	echo "nameserver $dns" >> /tmp/resolv.conf
 done
+
+# Set the clock by the network, and the board's own clock from that. Put
+# another time server in /etc/ppp/ntp-server, or make that empty for none.
+server=pool.ntp.org
+[ -f /etc/ppp/ntp-server ] && server=$(cat /etc/ppp/ntp-server)
+if [ -n "$server" ] && [ -x /usr/bin/ntpd ]; then
+	(timeout 120 ntpd -n -q -p "$server" && hwclock -w -u) > /tmp/ntp.log 2>&1 &
+fi

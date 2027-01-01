@@ -1,0 +1,22 @@
+.TH SSH\-KEY 1 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+ssh\-key \- make or show your key for logging in to other computers
+.SH SYNOPSIS
+.B ssh\-key
+.SH DESCRIPTION
+.B ssh\-key
+shows your public key, after making one if you haven't already. Add the line
+it prints to
+.I ~/.ssh/authorized_keys
+on another computer, and
+.BR ssh (1)
+and
+.BR scp (1)
+can log in there without a password.
+.SH FILES
+.TP
+.I ~/.ssh/id_dropbear
+The private key: keep it secret
+.SH SEE ALSO
+.BR dropbearkey (1),
+.BR sshd (8)

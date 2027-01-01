@@ -1,0 +1,34 @@
+.TH PON 8 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+pon, poff \- start and stop networking
+.SH SYNOPSIS
+.B pon
+.RI [ option ...]
+.br
+.B poff
+.SH DESCRIPTION
+.B pon
+connects to the network by PPP, on the serial port that isn't the console:
+SER1 if the console is the screen, or SER2 if it's SER1. It returns once the
+link is up. Any options are passed to
+.BR pppd (8),
+with those in
+.IR /etc/ppp/options .
+.PP
+.B poff
+ends the connection.
+.PP
+When the link comes up,
+.I /etc/ppp/ip\-up
+sets the name servers, and then the clock, from the network.
+.SH FILES
+.TP
+.I /etc/rc.local
+Put "pon &" here to have the network from boot
+.TP
+.I /etc/ppp/ntp\-server
+The time server to use, in place of pool.ntp.org. If it's empty the clock
+isn't set.
+.SH SEE ALSO
+.BR pppd (8),
+.BR ssh (1)

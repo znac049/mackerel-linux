@@ -1,0 +1,45 @@
+.TH SCP 1 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+scp \- copy files to and from other computers
+.SH SYNOPSIS
+.B scp
+.RB [ \-pqrv ]
+.RB [ \-i
+.IR key ]
+.RB [ \-P
+.IR port ]
+.IR from "... " to
+.SH DESCRIPTION
+.B scp
+copies files over
+.BR ssh (1).
+A file on another computer is
+.IR user @ host : file ,
+where the file is from the user's home directory unless it starts with /.
+.TP
+.B \-p
+Keep the files' times and modes
+.TP
+.B \-q
+Don't show progress
+.TP
+.B \-r
+Copy directories, with what's in them
+.TP
+.B \-v
+Show what it's doing
+.TP
+.BI \-i " key"
+Use this private key
+.TP
+.BI \-P " port"
+Connect to this port, instead of 22
+.SH EXAMPLES
+.nf
+scp hello.c bob@dilly:
+scp bob@dilly:/tmp/file .
+.fi
+.SH SEE ALSO
+.BR sftp (1),
+.BR ssh (1),
+.BR ssh\-key (1)

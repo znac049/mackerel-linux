@@ -1,0 +1,55 @@
+.TH SBC3 7 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+sbc3 \- Linux on the Mega\-Micros SBC\-3
+.SH DESCRIPTION
+What's here, and the manual pages to read about it.
+.TP
+.B Files and text
+.BR ls (1),
+.BR less (1),
+.BR nano (1)
+and
+.BR vi (1),
+.BR grep (1),
+.BR find (1),
+.BR tar (1)
+.TP
+.B The network
+.BR pon (8)
+to start it,
+.BR ssh (1),
+.BR scp (1),
+.BR sftp (1),
+.BR wget (1),
+.BR sshd (8)
+to log in from elsewhere
+.TP
+.B Programming
+.BR cc (1),
+.BR make (1),
+.BR awk (1),
+and sections 2 and 3 for the C library
+.TP
+.B Disks
+.BR fdisk (1),
+.BR mke2fs (1),
+.BR e2fsck (8),
+.BR mkswap (1),
+.BR update\-root (8)
+.PP
+.BI "apropos " word
+looks for commands to do with something. Most of the commands are BusyBox's,
+which have fewer options than the ones on other Linux systems: their pages
+say just what these have.
+.SH FILES
+.TP
+.I /etc/rc.local
+Your own commands, to run at boot
+.TP
+.I /etc/fstab
+What to mount at boot, and use for swap
+.TP
+.I /etc/ppp/options
+The settings for the network
+.SH SEE ALSO
+.BR man (1)
