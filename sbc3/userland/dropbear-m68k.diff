@@ -1,0 +1,470 @@
+--- a/src/curve25519.c
++++ b/src/curve25519.c
+@@ -38,25 +38,31 @@
+ typedef unsigned long u32;
+ typedef unsigned long long u64;
+ typedef long long i64;
+-typedef i64 gf[16];
+ 
+-#if DROPBEAR_CURVE25519_DEP
+-static const gf
+-  _121665 = {0xDB41,1};
+-#endif /* DROPBEAR_CURVE25519_DEP */
++/*
++ * For the 68030 (and 68020 to 68060): a number mod p = 2^255 - 19 is eight
++ * 32-bit words, the lowest first, and can be anything that fits in them, as
++ * 2^256 is the same as 38. TweetNaCl's 16 64-bit ones took over ten times
++ * as long, as every multiply went through a 64-bit one.
++ *
++ * The CPU's multiply takes longer for some numbers than others, so this
++ * doesn't take constant time, whatever the code does. (Nor did TweetNaCl's.)
++ */
++typedef u32 gf[8];
++
+ #if DROPBEAR_ED25519
+ static const gf
+   gf0,
+   gf1 = {1},
+-  D2 = {0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0, 0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406},
+-  X = {0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c, 0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169},
+-  Y = {0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666};
++  D2 = {0x26b2f159, 0xebd69b94, 0x8283b156, 0x00e0149a, 0xeef3d130, 0x198e80f2, 0x56dffce7, 0x2406d9dc},
++  X = {0x8f25d51a, 0xc9562d60, 0x9525a7b2, 0x692cc760, 0xfdd6dc5c, 0xc0a4e231, 0xcd6e53fe, 0x216936d3},
++  Y = {0x66666658, 0x66666666, 0x66666666, 0x66666666, 0x66666666, 0x66666666, 0x66666666, 0x66666666};
+ #if DROPBEAR_SIGNKEY_VERIFY
+ static const gf
+-  D = {0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070, 0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203},
+-  I = {0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43, 0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83},
++  D = {0x135978a3, 0x75eb4dca, 0x4141d8ab, 0x00700a4d, 0x7779e898, 0x8cc74079, 0x2b6ffe73, 0x52036cee},
++  I = {0x4a0ea0b0, 0xc4ee1b27, 0xad2fe478, 0x2f431806, 0x3dfbd7a7, 0x2b4d0099, 0x4fc1df0b, 0x2b832480},
+   /* p = 2^255 - 19 */
+-  field_prime = {0xffed, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0x7fff};
++  field_prime = {0xffffffed, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x7fffffff};
+ #endif /* DROPBEAR_SIGNKEY_VERIFY */
+ #endif /* DROPBEAR_ED25519 */
+ 
+@@ -78,54 +84,71 @@
+ sv set25519(gf r, const gf a)
+ {
+   int i;
+-  FOR(i,16) r[i]=a[i];
++  FOR(i,8) r[i]=a[i];
+ }
+ #endif /* DROPBEAR_ED25519 */
+ 
+-sv car25519(gf o)
++/* o += c * 38, for the carry c out of the top: it can be up to 2^32 - 1 */
++sv carry25519(gf o,u32 c)
+ {
+   int i;
+-  i64 c;
+-  FOR(i,16) {
+-    o[i]+=(1LL<<16);
+-    c=o[i]>>16;
+-    o[(i+1)*(i<15)]+=c-1+37*(c-1)*(i==15);
+-    o[i]-=((u64)c)<<16;
++  u64 t=(u64)c*38;
++  while(t) {
++    FOR(i,8) {
++      t+=o[i];
++      o[i]=(u32)t;
++      t>>=32;
++      if(!t) return;
++    }
++    t*=38;
+   }
+ }
+ 
++#if DROPBEAR_CURVE25519_DEP
+ sv sel25519(gf p,gf q,int b)
+ {
+-  i64 t,i,c=~(b-1);
+-  FOR(i,16) {
+-    t= c&(p[i]^q[i]);
++  u32 t,c=~((u32)b-1);
++  int i;
++  FOR(i,8) {
++    t=c&(p[i]^q[i]);
+     p[i]^=t;
+     q[i]^=t;
+   }
+ }
++#endif /* DROPBEAR_CURVE25519_DEP */
+ 
+ sv pack25519(u8 *o,const gf n)
+ {
+-  int i,j,b;
+-  gf m,t;
+-  FOR(i,16) t[i]=n[i];
+-  car25519(t);
+-  car25519(t);
+-  car25519(t);
+-  FOR(j,2) {
+-    m[0]=t[0]-0xffed;
+-    for(i=1;i<15;i++) {
+-      m[i]=t[i]-0xffff-((m[i-1]>>16)&1);
+-      m[i-1]&=0xffff;
+-    }
+-    m[15]=t[15]-0x7fff-((m[14]>>16)&1);
+-    b=(m[15]>>16)&1;
+-    m[14]&=0xffff;
+-    sel25519(t,m,1-b);
+-  }
+-  FOR(i,16) {
+-    o[2*i]=t[i]&0xff;
+-    o[2*i+1]=t[i]>>8;
++  int i;
++  u32 t[8],b;
++  u64 c;
++  /* n + 19 carries into bit 255 as many times as p goes into n */
++  FOR(i,8) t[i]=n[i];
++  b=t[7]>>31;
++  t[7]&=0x7fffffff;
++  c=(u64)b*19;
++  FOR(i,8) {
++    c+=t[i];
++    t[i]=(u32)c;
++    c>>=32;
++  }
++  c=19;
++  FOR(i,8) {
++    c+=t[i];
++    c=(i<7)?c>>32:c>>31;
++  }
++  c*=19;
++  FOR(i,8) {
++    c+=t[i];
++    t[i]=(u32)c;
++    c>>=32;
++  }
++  t[7]&=0x7fffffff;
++  FOR(i,8) {
++    o[4*i]=t[i]&0xff;
++    o[4*i+1]=(t[i]>>8)&0xff;
++    o[4*i+2]=(t[i]>>16)&0xff;
++    o[4*i+3]=(t[i]>>24)&0xff;
+   }
+ }
+ 
+@@ -151,48 +174,157 @@
+ sv unpack25519(gf o, const u8 *n)
+ {
+   int i;
+-  FOR(i,16) o[i]=n[2*i]+((i64)n[2*i+1]<<8);
+-  o[15]&=0x7fff;
++  FOR(i,8) o[i]=n[4*i]|((u32)n[4*i+1]<<8)|((u32)n[4*i+2]<<16)|((u32)n[4*i+3]<<24);
++  o[7]&=0x7fffffff;
+ }
+ 
+ sv A(gf o,const gf a,const gf b)
+ {
+-  int i;
+-  FOR(i,16) o[i]=a[i]+b[i];
++  u32 c=0,n=7,x,y;
++  u32 *p=o;
++  /* dbra and move leave the X flag, the carry, alone */
++  __asm__ volatile (
++    "\tsub.l\t%0,%0\n"
++    "1:\tmove.l\t(%3)+,%1\n"
++    "\tmove.l\t(%4)+,%2\n"
++    "\taddx.l\t%2,%1\n"
++    "\tmove.l\t%1,(%5)+\n"
++    "\tdbra\t%6,1b\n"
++    "\taddx.l\t%0,%0\n"
++    : "+&d" (c), "=&d" (x), "=&d" (y), "+&a" (a), "+&a" (b), "+&a" (p), "+&d" (n)
++    :: "cc", "memory");
++  if(c) carry25519(o,c);
+ }
+ 
+ sv Z(gf o,const gf a,const gf b)
+ {
++  u32 c=0,n=7,x,y;
++  u32 *p=o;
++  __asm__ volatile (
++    "\tsub.l\t%0,%0\n"
++    "1:\tmove.l\t(%3)+,%1\n"
++    "\tmove.l\t(%4)+,%2\n"
++    "\tsubx.l\t%2,%1\n"
++    "\tmove.l\t%1,(%5)+\n"
++    "\tdbra\t%6,1b\n"
++    "\taddx.l\t%0,%0\n"
++    : "+&d" (c), "=&d" (x), "=&d" (y), "+&a" (a), "+&a" (b), "+&a" (p), "+&d" (n)
++    :: "cc", "memory");
++  /* It went below 0, and 2^256 was borrowed: take off the 38 that's worth */
++  while(c) {
++    int i;
++    c=38;
++    FOR(i,8) {
++      u32 w=o[i];
++      o[i]=w-c;
++      c=w<c;
++      if(!c) break;
++    }
++  }
++}
++
++/* (hi:mid:lo) += a[0]*b[n-1] + a[1]*b[n-2] + ... + a[n-1]*b[0] */
++#define COLUMN(lo,mid,hi,a,b,n) do { \
++  const u32 *a_=(a),*b_=(b)+(n); \
++  u32 n_=(n)-1,l_,h_; \
++  __asm__ volatile ( \
++    "1:\tmove.l\t(%3)+,%6\n" \
++    "\tmulu.l\t-(%4),%7:%6\n" \
++    "\tadd.l\t%6,%0\n" \
++    "\taddx.l\t%7,%1\n" \
++    "\taddx.l\t%8,%2\n" \
++    "\tdbra\t%5,1b\n" \
++    : "+&d" (lo), "+&d" (mid), "+&d" (hi), "+&a" (a_), "+&a" (b_), "+&d" (n_), \
++      "=&d" (l_), "=&d" (h_) \
++    : "d" (0) : "cc", "memory"); \
++} while (0)
++
++/* o = t[0..7] + 38 * t[8..15] */
++sv fold25519(gf o,const u32 *t)
++{
++  const u32 *h=t+8;
++  u32 *p=o;
++  u32 c=0,n=7,x,y;
++  __asm__ volatile (
++    "1:\tmove.l\t(%3)+,%1\n"
++    "\tmulu.l\t%7,%2:%1\n"
++    "\tadd.l\t%0,%1\n"
++    "\tclr.l\t%0\n"
++    "\taddx.l\t%0,%2\n"
++    "\tadd.l\t(%4)+,%1\n"
++    "\taddx.l\t%2,%0\n"
++    "\tmove.l\t%1,(%5)+\n"
++    "\tdbra\t%6,1b\n"
++    : "+&d" (c), "=&d" (x), "=&d" (y), "+&a" (h), "+&a" (t), "+&a" (p), "+&d" (n)
++    : "d" (38) : "cc", "memory");
++  carry25519(o,c);
++}
++
++static void M(gf o,const gf a,const gf b)
++{
++  u32 t[16],lo=0,mid=0,hi=0;
+   int i;
+-  FOR(i,16) o[i]=a[i]-b[i];
++  FOR(i,15) {
++    if(i<8) COLUMN(lo,mid,hi,a,b,i+1);
++    else COLUMN(lo,mid,hi,a+i-7,b+i-7,15-i);
++    t[i]=lo;
++    lo=mid;
++    mid=hi;
++    hi=0;
++  }
++  t[15]=lo;
++  fold25519(o,t);
+ }
+ 
+-sv M(gf o,const gf a,const gf b)
++static void S(gf o,const gf a)
+ {
+-  i64 i,j,t[31];
+-  FOR(i,31) t[i]=0;
+-  FOR(i,16) FOR(j,16) t[i+j]+=a[i]*b[j];
+-  FOR(i,15) t[i]+=38*t[i+16];
+-  FOR(i,16) o[i]=t[i];
+-  car25519(o);
+-  car25519(o);
++  u32 t[16],lo,mid,hi,c0=0,c1=0;
++  int i;
++  FOR(i,15) {
++    int first=(i<8)?0:i-7,pairs=(i+1)/2-first;
++    lo=mid=hi=0;
++    /* Each product but the middle one is there twice */
++    if(pairs) {
++      COLUMN(lo,mid,hi,a+first,a+i+1-first-pairs,pairs);
++      __asm__ ("add.l\t%0,%0\n\taddx.l\t%1,%1\n\taddx.l\t%2,%2"
++        : "+&d" (lo), "+&d" (mid), "+&d" (hi) :: "cc");
++    }
++    if(!(i&1)) COLUMN(lo,mid,hi,a+i/2,a+i/2,1);
++    __asm__ ("add.l\t%3,%0\n\taddx.l\t%4,%1\n\taddx.l\t%5,%2"
++      : "+&d" (lo), "+&d" (mid), "+&d" (hi) : "d" (c0), "d" (c1), "d" (0) : "cc");
++    t[i]=lo;
++    c0=mid;
++    c1=hi;
++  }
++  t[15]=c0;
++  fold25519(o,t);
+ }
+ 
+-sv S(gf o,const gf a)
++#if DROPBEAR_CURVE25519_DEP
++/* o = a * 121665 */
++sv M121665(gf o,const gf a)
+ {
+-  M(o,a,a);
++  int i;
++  u64 c=0;
++  FOR(i,8) {
++    c+=(u64)a[i]*121665;
++    o[i]=(u32)c;
++    c>>=32;
++  }
++  carry25519(o,(u32)c);
+ }
++#endif /* DROPBEAR_CURVE25519_DEP */
+ 
+ sv inv25519(gf o,const gf i)
+ {
+   gf c;
+   int a;
+-  FOR(a,16) c[a]=i[a];
++  FOR(a,8) c[a]=i[a];
+   for(a=253;a>=0;a--) {
+     S(c,c);
+     if(a!=2&&a!=4) M(c,c,i);
+   }
+-  FOR(a,16) o[a]=c[a];
++  FOR(a,8) o[a]=c[a];
+ }
+ 
+ #if DROPBEAR_ED25519 && DROPBEAR_SIGNKEY_VERIFY
+@@ -200,12 +332,12 @@
+ {
+   gf c;
+   int a;
+-  FOR(a,16) c[a]=i[a];
++  FOR(a,8) c[a]=i[a];
+   for(a=250;a>=0;a--) {
+     S(c,c);
+     if(a!=1) M(c,c,i);
+   }
+-  FOR(a,16) o[a]=c[a];
++  FOR(a,8) o[a]=c[a];
+ }
+ #endif /* DROPBEAR_ED25519 && DROPBEAR_SIGNKEY_VERIFY */
+ 
+@@ -213,13 +345,13 @@
+ void dropbear_curve25519_scalarmult(u8 *q,const u8 *n,const u8 *p)
+ {
+   u8 z[32];
+-  i64 x[80],r,i;
+-  gf a,b,c,d,e,f;
++  int r,i;
++  gf x,a,b,c,d,e,f;
+   FOR(i,31) z[i]=n[i];
+   z[31]=(n[31]&127)|64;
+   z[0]&=248;
+   unpack25519(x,p);
+-  FOR(i,16) {
++  FOR(i,8) {
+     b[i]=x[i];
+     d[i]=a[i]=c[i]=0;
+   }
+@@ -240,7 +372,7 @@
+     Z(a,a,c);
+     S(b,a);
+     Z(c,d,f);
+-    M(a,c,_121665);
++    M121665(a,c);
+     A(a,a,d);
+     M(c,c,a);
+     M(a,d,f);
+@@ -249,15 +381,9 @@
+     sel25519(a,b,r);
+     sel25519(c,d,r);
+   }
+-  FOR(i,16) {
+-    x[i+16]=a[i];
+-    x[i+32]=c[i];
+-    x[i+48]=b[i];
+-    x[i+64]=d[i];
+-  }
+-  inv25519(x+32,x+32);
+-  M(x+16,x+16,x+32);
+-  pack25519(q,x+16);
++  inv25519(c,c);
++  M(a,a,c);
++  pack25519(q,a);
+ }
+ #endif /* DROPBEAR_CURVE25519_DEP */
+ 
+@@ -296,11 +422,27 @@
+   M(p[3], e, h);
+ }
+ 
+-sv cswap(gf p[4],gf q[4],u8 b)
++/* p = 2p: quicker than add(p,p) */
++sv dbl(gf p[4])
+ {
+-  int i;
+-  FOR(i,4)
+-    sel25519(p[i],q[i],b);
++  gf a,b,c,e,f,g,h;
++
++  S(a, p[0]);
++  S(b, p[1]);
++  S(c, p[2]);
++  A(c, c, c);
++  A(e, p[0], p[1]);
++  S(e, e);
++  A(h, a, b);
++  Z(e, e, h);
++  Z(g, b, a);
++  Z(f, c, g);
++
++  /* (f and h are both negated from the usual formula) */
++  M(p[0], e, f);
++  M(p[1], g, h);
++  M(p[2], f, g);
++  M(p[3], e, h);
+ }
+ 
+ sv pack(u8 *r,gf p[4])
+@@ -313,19 +455,34 @@
+   r[31] ^= par25519(tx) << 7;
+ }
+ 
++/* p = s * q, four bits at a time */
+ sv scalarmult(gf p[4],gf q[4],const u8 *s)
+ {
+-  int i;
+-  set25519(p[0],gf0);
+-  set25519(p[1],gf1);
+-  set25519(p[2],gf1);
+-  set25519(p[3],gf0);
+-  for (i = 255;i >= 0;--i) {
+-    u8 b = (s[i/8]>>(i&7))&1;
+-    cswap(p,q,b);
+-    add(q,p);
+-    add(p,p);
+-    cswap(p,q,b);
++  gf table[16][4],t[4];
++  int i,j,k;
++  u32 mask,n;
++
++  FOR(k,4) {
++    set25519(table[0][k],(k==1||k==2)?gf1:gf0);
++    set25519(table[1][k],q[k]);
++    set25519(p[k],table[0][k]);
++  }
++  for (i = 2;i < 16;++i) {
++    FOR(k,4) set25519(table[i][k],table[i-1][k]);
++    add(table[i],q);
++  }
++  for (i = 63;i >= 0;--i) {
++    if (i != 63) FOR(k,4) dbl(p);
++    n = (s[i/2]>>((i&1)*4))&15;
++    /* Read all of the table, so the cache doesn't show which was used */
++    FOR(k,4) set25519(t[k],gf0);
++    FOR(j,16) {
++      const u32 *from=table[j][0];
++      u32 *to=t[0];
++      mask = -(u32)((u32)j == n);
++      FOR(k,32) to[k] |= from[k] & mask;
++    }
++    add(p,t);
+   }
+ }
+ 
+@@ -449,7 +606,7 @@
+  * Only used during verify so timing side-channel is OK */
+ static int y_lt_p(const gf y) {
+   int i;
+-  for (i = 15; i >= 0; i--) {
++  for (i = 7; i >= 0; i--) {
+     if (y[i] < field_prime[i]) {
+       return 0;
+     }

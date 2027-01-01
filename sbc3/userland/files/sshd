@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start the SSH server, in the background. Put "sshd" in /etc/rc.local to have
+# it from boot. Any options go to dropbear: -s, for no passwords (only keys).
+
+# Terminals for the people who log in
+if ! grep -q ' /dev/pts ' /proc/mounts; then
+	mkdir -p /dev/pts
+	mount -t devpts -o gid=0,mode=620 none /dev/pts
+fi
+
+# What says this is really this board, made the first time
+mkdir -p /etc/dropbear
+chmod 700 /etc/dropbear
+key=/etc/dropbear/dropbear_ed25519_host_key
+if [ ! -s $key ]; then
+	echo "Making this board's SSH key"
+	dropbearkey -t ed25519 -f $key > /dev/null || exit 1
+	sync
+fi
+
+if [ -f /var/run/dropbear.pid ] && kill -0 "$(cat /var/run/dropbear.pid)" 2> /dev/null; then
+	echo "sshd is already running"
+	exit 1
+fi
+exec /usr/sbin/dropbear "$@"

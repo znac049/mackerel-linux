@@ -2,9 +2,10 @@
 /*
  * Mega-Micros SBC-3: a 68030 single-board computer
  *
- * The machine's setup, its choice of console, its timer tick, and restarting it.
+ * The machine's setup, its choice of console, its timer and clock, and restarting it.
  */
 
+#include <linux/clocksource.h>
 #include <linux/console.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -20,6 +21,7 @@
 #include <asm/processor.h>
 #include <asm/sbc3.h>
 #include <asm/setup.h>
+#include <asm/timex.h>
 #include <asm/traps.h>
 
 #include "sbc3.h"
@@ -108,6 +110,8 @@ static void __init sbc3_init_IRQ(void)
 #define PIT_CPRH	SBC3_PIT_REG(0x13)	/* counter preload: high, */
 #define PIT_CPRM	SBC3_PIT_REG(0x14)	/* middle */
 #define PIT_CPRL	SBC3_PIT_REG(0x15)	/* and low */
+#define PIT_CNTRM	SBC3_PIT_REG(0x18)	/* counter: middle, */
+#define PIT_CNTRL	SBC3_PIT_REG(0x19)	/* and low */
 #define PIT_TSR		SBC3_PIT_REG(0x1a)	/* timer status */
 
 /*
@@ -122,12 +126,72 @@ static void __init sbc3_init_IRQ(void)
 #define PIT_PRESCALE	32
 #define PIT_CYCLES	DIV_ROUND_CLOSEST(SBC3_PIT_CLOCK / PIT_PRESCALE, HZ)
 
+static u32 clk_total;		/* counts, up to the last tick */
+static u32 clk_last;
+
+/*
+ * The time since booting, in counts of the timer. Between ticks, that's how
+ * far the counter has got down from its preload.
+ */
+static u32 sbc3_read_counter(void)
+{
+	unsigned long flags;
+	u32 ticks;
+	u16 count;
+	u8 middle;
+
+	BUILD_BUG_ON(PIT_CYCLES > 0x10000);
+
+	local_irq_save(flags);
+	/* It's running: make sure both bytes are from the same count, or near */
+	do {
+		middle = PIT_CNTRM;
+		count = middle << 8 | PIT_CNTRL;
+	} while (middle != PIT_CNTRM);
+
+	ticks = clk_total + PIT_CYCLES - 1 - count;
+	/* It may have started again, with the tick for that still to come */
+	if ((PIT_TSR & TSR_ZDS) && count > PIT_CYCLES / 2)
+		ticks += PIT_CYCLES;
+
+	/* Never go backwards */
+	if ((s32)(ticks - clk_last) < 0)
+		ticks = clk_last;
+	clk_last = ticks;
+	local_irq_restore(flags);
+
+	return ticks;
+}
+
+static u64 sbc3_read_clk(struct clocksource *cs)
+{
+	return sbc3_read_counter();
+}
+
+static struct clocksource sbc3_clk = {
+	.name	= "pit",
+	.rating	= 250,
+	.read	= sbc3_read_clk,
+	.mask	= CLOCKSOURCE_MASK(32),
+	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
+};
+
+/*
+ * For the kernel's random numbers, which come from when things happen. With
+ * only the tick to go by, it took minutes to have enough.
+ */
+static unsigned long sbc3_random_get_entropy(void)
+{
+	return sbc3_read_counter();
+}
+
 static irqreturn_t sbc3_timer_int(int irq, void *dev_id)
 {
 	unsigned long flags;
 
 	local_irq_save(flags);
 	PIT_TSR = TSR_ZDS;
+	clk_total += PIT_CYCLES;
 	legacy_timer_tick(1);
 	local_irq_restore(flags);
 
@@ -150,6 +214,9 @@ static void __init sbc3_sched_init(void)
 	PIT_CPRM = preload >> 8;
 	PIT_CPRL = preload;
 	PIT_TCR = TCR_IRQ_ON | TCR_ENABLE;
+
+	clocksource_register_hz(&sbc3_clk, SBC3_PIT_CLOCK / PIT_PRESCALE);
+	mach_random_get_entropy = sbc3_random_get_entropy;
 }
 
 /*

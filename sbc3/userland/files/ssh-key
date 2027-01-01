@@ -1,0 +1,14 @@
+#!/bin/sh
+# Make a key to log in to other computers with, or show the one there is.
+# ssh and scp use it without being told.
+
+key=$HOME/.ssh/id_dropbear
+if [ ! -s "$key" ]; then
+	mkdir -p "$HOME/.ssh"
+	chmod 700 "$HOME/.ssh"
+	dropbearkey -t ed25519 -f "$key" > /dev/null || exit 1
+	sync
+fi
+echo "Add this line to ~/.ssh/authorized_keys on the other computer:"
+echo
+dropbearkey -y -f "$key" | grep '^ssh-'
