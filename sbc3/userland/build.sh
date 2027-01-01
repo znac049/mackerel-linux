@@ -6,6 +6,7 @@
 #	ssh, scp, sftp, sshd	Dropbear, and OpenSSH's sftp and sftp-server
 #	less, nano		with ncurses, to drive the terminal
 #	man, apropos		mandoc, and pages for what's on the disk
+#	lua, luac		Lua, with linenoise to edit lines at its prompt
 #	and the rest		a fuller BusyBox: see busybox-commands
 #
 # A second archive has the manual pages for the C library and system calls.
@@ -25,6 +26,8 @@ DROPBEAR_REPO=https://github.com/mkj/dropbear
 DROPBEAR_COMMIT=c83774d6d8271172def0d430af521b4605133e0d	# 2026.95
 OPENSSH_REPO=https://github.com/openssh/openssh-portable
 OPENSSH_COMMIT=5e40d7ea67ed844661e51539d169c20f6c8cfc07	# 10.7p2
+LINENOISE_REPO=https://github.com/antirez/linenoise
+LINENOISE_COMMIT=a473823d74b93eab2ba83480df16ed37617493f2
 
 # Releases, from Ubuntu's archive: each with its SHA-256
 UBUNTU=http://archive.ubuntu.com/ubuntu/pool
@@ -38,6 +41,8 @@ ZLIB=main/z/zlib/zlib_1.3.dfsg.orig.tar.xz
 ZLIB_SUM=5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70
 MANDOC=universe/m/mdocml/mdocml_1.14.6.orig.tar.gz
 MANDOC_SUM=8bf0d570f01e70a6e124884088870cbed7537f36328d512909eb10cd53179d9c
+LUA=main/l/lua5.4/lua5.4_5.4.6.orig.tar.gz
+LUA_SUM=7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88
 MANPAGES=main/m/manpages/manpages_6.7.orig.tar.xz
 MANPAGES_SUM=87cf827ad3e1c126867b737081466cc307f492a6a50b98edb1d39896a4021851
 
@@ -162,6 +167,36 @@ quietly "$out/openssh" make -j"$jobs" sftp sftp-server
 cp "$out/openssh/sftp-server" "$root/usr/libexec/"
 cp "$out/openssh/sftp" "$root/usr/bin/"
 
+# softcc, for programs that do many sums in floating point (see softcc.in).
+# softfp.c and arith.c are Mega-DOS's, from src/lib/softfp in its repository
+# (with a quicker top_bit()). They give the right results, which not all of
+# libgcc's do.
+echo "Building softfloat..."
+soft=$lib/soft
+softcc=$soft/softcc
+mkdir -p "$soft"
+rm -f "$soft"/*
+for f in softfp arith; do
+	$cc -m68030 -O2 -msoft-float -ffunction-sections -DBAREMETAL -include stdint.h \
+		-c -o "$soft/$f.o" "$here/softfloat/$f.c"
+done
+$cc -m68030 -c -o "$soft/maths.o" "$here/softfloat/maths.S"
+$host-nm --defined-only "$soft/softfp.o" "$soft/arith.o" |
+	sed -n 's/.* T \(.*\)/\1 __sf_\1/p' > "$soft/softfloat.syms"
+$host-objcopy --redefine-syms="$soft/softfloat.syms" "$soft/softfp.o"
+$host-objcopy --redefine-syms="$soft/softfloat.syms" "$soft/arith.o"
+$host-nm --defined-only "$soft/maths.o" | sed -n 's/.* T __sf_\(.*\)/\1 __sf_\1/p' >> "$soft/softfloat.syms"
+$host-ar rcs "$soft/softfloat.a" "$soft/softfp.o" "$soft/arith.o" "$soft/maths.o"
+# The rest of the maths library, and of libgcc's
+{
+	(cd "$initrd/musl/src/math" && ls ./*.c) | sed -n 's,^\./\([a-z0-9]*\)\.c$,\1,p' |
+		grep -vx '[il]*logbf*\|.*lrintf*\|.*lroundf*\|signgam'
+	$host-nm --defined-only "$($host-gcc -print-libgcc-file-name)" 2> /dev/null |
+		sed -n 's/.* T \(__.*\([sdx]f\|[sdx]c3\).*\)/\1/p'
+} > "$soft/softfloat.bad"
+sed "s,@CC@,$cc,; s,@LIB@,$soft," "$here/softfloat/softcc.in" > "$softcc"
+chmod +x "$softcc"
+
 # The terminals it knows are built in, so there are no files of them
 release "$out/ncurses" $NCURSES $NCURSES_SUM
 if [ ! -e "$lib/lib/libncurses.a" ]; then
@@ -249,11 +284,11 @@ fi
 if [ ! -e "$out/mandoc/Makefile.local" ]; then
 	# What its configure would find, as it can't run the board's programs
 	{
-		echo "CC=\"$cc\""
+		echo "CC=\"$softcc\""
 		echo "CFLAGS=\"$small -w -D_GNU_SOURCE -I$lib/include\""
 		echo "LDFLAGS=\"-static -Wl,--gc-sections -L$lib/lib\""
 		echo "LDADD=\"-lz\""
-		echo "MANPATH_DEFAULT=\"/usr/share/man:/usr/share/man-c\""
+		echo "MANPATH_DEFAULT=\"/usr/share/man:/usr/share/man-c:/usr/share/man-games\""
 		echo "MANPATH_BASE=\"/usr/share/man\""
 		echo "OSNAME=\"SBC-3 Linux\""
 		echo "BINM_PAGER=less"
@@ -282,6 +317,21 @@ ln -s ../bin/mandoc "$root/usr/sbin/makewhatis"
 cp "$out/mandoc/mandoc.1" "$out/mandoc/man.1" "$out/mandoc/apropos.1" "$man/man1/"
 cp "$out/mandoc/makewhatis.8" "$man/man8/"
 echo '.so man1/apropos.1' > "$man/man1/whatis.1"
+
+fetch "$out/linenoise" $LINENOISE_REPO $LINENOISE_COMMIT
+release "$out/lua" $LUA $LUA_SUM
+echo "Building lua..."
+: > "$out/lua.log"
+sed -i 's,^\(#define LUA_ROOT\t\).*,\1"/usr/",' "$out/lua/src/luaconf.h"
+# lua.c alone uses the line editor
+quietly "$out/lua/src" "$softcc" $small -DLUA_USE_POSIX -DLUA_COMPAT_5_3 \
+	-I"$out/linenoise" -include "$here/files/lua-edit.h" -c lua.c
+quietly "$out/lua/src" $cc $small -c "$out/linenoise/linenoise.c"
+quietly "$out/lua/src" make CC="$softcc" AR="$host-ar rcu" RANLIB=$host-ranlib \
+	CFLAGS="-m68030 -O2 -ffunction-sections -fdata-sections -DLUA_USE_POSIX -DLUA_COMPAT_5_3" \
+	LDFLAGS="-static -Wl,--gc-sections" LIBS="linenoise.o -lm" lua luac
+cp "$out/lua/src/lua" "$out/lua/src/luac" "$root/usr/bin/"
+cp "$out/lua/doc/lua.1" "$out/lua/doc/luac.1" "$man/man1/"
 
 echo "Building more of BusyBox..."
 if [ ! -d "$out/busybox" ]; then
@@ -325,7 +375,7 @@ fi
 		echo "CONFIG_FEATURE_$o" >> .config
 	done
 	yes '' | make oldconfig
-	make -j"$jobs" CC="$cc" CROSS_COMPILE=$host- EXTRA_CFLAGS=-m68030 \
+	make -j"$jobs" CC="$softcc" CROSS_COMPILE=$host- EXTRA_CFLAGS=-m68030 \
 		busybox busybox.links
 ) > "$out/busybox.log" 2>&1 || { echo "Failed: see $out/busybox.log" >&2; exit 1; }
 cp "$out/busybox/busybox" "$root/usr/bin/busybox-more"
@@ -386,7 +436,7 @@ done
 
 ${host}-strip "$root/usr/bin/dropbearmulti" "$root/usr/libexec/sftp-server" \
 	"$root/usr/bin/sftp" "$root/usr/bin/less" "$root/usr/bin/nano" \
-	"$root/usr/bin/mandoc"
+	"$root/usr/bin/mandoc" "$root/usr/bin/lua" "$root/usr/bin/luac"
 chmod 755 "$root/usr/sbin/sshd" "$root/usr/bin/ssh-key"
 tar -C "$root" --owner=0 --group=0 --sort=name -czf "$image" bin etc usr
 tar -C "$devroot" --owner=0 --group=0 --sort=name -czf "$devimage" usr

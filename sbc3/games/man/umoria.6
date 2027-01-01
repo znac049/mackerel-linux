@@ -1,0 +1,57 @@
+.TH UMORIA 6 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+umoria \- the Dungeons of Moria
+.SH SYNOPSIS
+.B umoria
+.RB [ \-n ]
+.RB [ \-r ]
+.RI [ "saved game" ]
+.br
+.B umoria \-d
+.SH DESCRIPTION
+Explore the mines under the town, and kill the Balrog at the bottom of them.
+Without options it carries on with your saved game, if there is one.
+.PP
+It needs a screen of at least 80 by 24 characters.
+.TP
+.B \-n
+Start a new game, whatever's saved
+.TP
+.B \-r
+Use the roguelike keys:
+.B hjklyubn
+to move
+.TP
+.B \-d
+Show the high scores
+.SH KEYS
+.TP
+.B ?
+List the commands
+.TP
+.B "1 2 3 4 6 7 8 9"
+Move, as on a number pad.
+.B 5
+stays still.
+.TP
+.B Ctrl\-X
+Save the game and quit
+.TP
+.B Ctrl\-K
+Give up
+.SH FILES
+.TP
+.I /usr/games/umoria
+The saved game,
+.IR game.sav ,
+and the scores,
+.IR scores.dat .
+.B UMORIA_DIR
+names another directory for them, which needs a copy of its
+.I data
+too.
+.SH SEE ALSO
+.BR roids (6)
+.PP
+Umoria is free software: see
+.I /usr/games/umoria/LICENSE

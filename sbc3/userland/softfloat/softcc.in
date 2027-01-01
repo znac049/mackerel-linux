@@ -1,0 +1,45 @@
+#!/bin/bash
+#
+# musl-gcc, for a program that does its floating point sums with the 68030
+# rather than FPU instructions. The board has no FPU, and it takes the kernel
+# some 150 us to do each one's work, where a few will do.
+#
+# The C library uses the FPU, though, and the two return a double in different
+# places. So what they call that returns one is renamed in each object file, to
+# get softfloat.a's version instead. Anything that isn't dealt with is an error.
+# (A long double can't be used at all.)
+
+cc="@CC@"
+lib="@LIB@"
+
+out=
+compile=
+last=
+for a; do
+	case $last in
+	-o)	out=$a ;;
+	esac
+	case $a in
+	-c)	compile=1 ;;
+	-E|-S|-M|-MM)	exec $cc -msoft-float -D__HAVE_68881__ "$@" ;;
+	*.c)	src=$a ;;
+	esac
+	last=$a
+done
+
+if [ ! "$compile" ]; then
+	exec $cc -msoft-float -D__HAVE_68881__ "$@" "$lib/softfloat.a"
+fi
+$cc -msoft-float -D__HAVE_68881__ "$@" || exit
+case $src in
+*.c)	;;
+*)	exit 0 ;;
+esac
+: "${out:=$(basename "$src" .c).o}"
+m68k-linux-gnu-objcopy --redefine-syms="$lib/softfloat.syms" "$out" || exit
+bad=$(m68k-linux-gnu-nm -u "$out" | awk '{ print $NF }' | grep -Fx -f "$lib/softfloat.bad")
+if [ "$bad" ]; then
+	echo "softcc: $src uses" $bad >&2
+	rm -f "$out"
+	exit 1
+fi

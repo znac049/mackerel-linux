@@ -1,0 +1,6 @@
+#!/bin/sh
+# Umoria looks for its files, and keeps the scores and saved game, here
+: "${UMORIA_DIR:=/usr/games/umoria}"
+export UMORIA_DIR
+[ -e "$UMORIA_DIR/scores.dat" ] || cp "$UMORIA_DIR/data/scores.dat" "$UMORIA_DIR/scores.dat" || exit
+exec /usr/games/umoria/umoria "$@"

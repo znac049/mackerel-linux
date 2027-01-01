@@ -261,6 +261,18 @@ static void show_base(void)
 	ACRTC_ADDR = AR_FIFO;
 }
 
+/* Nothing's known about what's in the ACRTC: set up what's used for drawing */
+static void acrtc3con_start(void)
+{
+	acrtc_reg(AR_CCR, CCR_4BPP);
+	ACRTC_ADDR = AR_FIFO;
+	cur_ink = cur_paper = cur_glyph = -1;
+	cursor_on = false;
+	set_base(0);
+	acrtc_param(PR_PTN_START, 0);
+	acrtc_param(PR_PTN_END, 0x70f0);
+}
+
 /* === The console === */
 
 static u16 *row_cells(struct vc_data *vc, unsigned int row)
@@ -416,17 +428,32 @@ static void acrtc3con_display(bool on)
 	ACRTC_ADDR = AR_FIFO;
 }
 
+/*
+ * mode_switch is for a program that draws on the card itself, through
+ * /dev/mem, while its console is in graphics mode (KDSETMODE). It leaves alone
+ * what's set up in acrtc3con_probe(), apart from where the screen starts.
+ */
 static bool acrtc3con_blank(struct vc_data *vc, enum vesa_blank_mode blank,
 			    bool mode_switch)
 {
-	acrtc3con_display(false);
+	if (mode_switch)
+		acrtc_wait(SR_WFE | SR_CED);	/* it's the program's now */
+	else
+		acrtc3con_display(false);
 	return false;
 }
 
 static bool acrtc3con_unblank(struct vc_data *vc, bool mode_switch)
 {
+	if (mode_switch) {
+		/* It may have stopped part way through a command */
+		acrtc_reg(AR_CCR, CCR_ABT | CCR_4BPP);
+		working = true;
+		acrtc3con_start();
+	}
 	acrtc3con_display(true);
-	return false;
+
+	return mode_switch;		/* to have the screen drawn again */
 }
 
 static void acrtc3con_set_palette(struct vc_data *vc, const unsigned char *table)
@@ -497,13 +524,9 @@ bool __init acrtc3con_probe(void)
 	dac_write(DAC_MASK, 0x0f);
 	for (int i = 0; i < ARRAY_SIZE(setup); i++)
 		acrtc_reg(setup[i][0], setup[i][1]);
-	ACRTC_ADDR = AR_FIFO;
 
 	working = true;
-	cur_ink = cur_paper = cur_glyph = -1;
-	set_base(0);
-	acrtc_param(PR_PTN_START, 0);
-	acrtc_param(PR_PTN_END, 0x70f0);
+	acrtc3con_start();
 	fill(0, ROWS, 0, COLS, 0);
 	if (!working || !acrtc_wait(SR_WFE | SR_CED) || (ACRTC_STATUS & SR_CER)) {
 		acrtc_reg(AR_CCR, CCR_ABT | CCR_4BPP);

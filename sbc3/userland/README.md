@@ -28,6 +28,7 @@ To install them, as root on the board:
 | `less` | less |
 | `nano` | nano, with ncurses |
 | `man`, `apropos`, `whatis` | mandoc |
+| `lua`, `luac` | Lua 5.4, with linenoise to edit lines at its prompt |
 | `awk`, `bc`, `diff`, `tree`, `top`, full versions of `find`, `ps`, `sort`... | a second BusyBox, `busybox-more` |
 
 `man sbc3` says what is particular to the board. `busybox-commands` lists
@@ -56,3 +57,11 @@ Logging in takes about 5 seconds. `dropbear-m68k.diff` has the arithmetic for
 that written for the 68030, which is ten times as fast as Dropbear's own.
 Don't treat it as proof against someone timing the board closely: the CPU's
 multiply takes longer for some numbers than others.
+
+## Floating point
+
+The board has no FPU. FPU instructions work, as the kernel does what they
+would, but each takes it about 150 us. Lua, `awk` and `man` are built with
+`softcc` (see `softfloat/softcc.in`), to do their sums in software instead. In
+Lua, an addition or a multiplication takes about 40 us that way, and a division
+90. Their results are the correctly rounded ones.

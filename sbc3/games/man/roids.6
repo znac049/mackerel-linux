@@ -1,0 +1,40 @@
+.TH ROIDS 6 2027-01-01 "SBC\-3 Linux"
+.SH NAME
+roids \- shoot the rocks, on the ACRTC\-3's screen
+.SH SYNOPSIS
+.B roids
+.RB [ \-t ]
+.SH DESCRIPTION
+A game that plays like Atari's Asteroids Deluxe, drawn with lines by the
+ACRTC\-3 card. It's Mega\-DOS's
+.BR roids .
+.PP
+It's played on the card's screen and its keyboard, so the board has to be using
+those as its console (see
+.BR sbc3 (7)),
+but you can start it from anywhere, such as over
+.BR ssh (1).
+It uses a virtual console of its own, and yours comes back when it ends.
+.TP
+.B \-t
+Draw a test picture instead, of everything the drawing library can do, and the
+number of frames a second. Space or Esc stops it.
+.SH KEYS
+.TS
+l l.
+Left, Right, A, D	turn
+Up, W	thrust
+Down, S	shields, while there's power left
+Space, Ctrl	fire
+Enter, 1	start
+P	pause
+Esc	give up, or stop if you're not playing
+Pause/Break	stop
+.TE
+.SH NOTES
+High scores last until it ends.
+.PP
+It uses the card directly, so it's for root only.
+.SH SEE ALSO
+.BR umoria (6),
+.BR sbc3 (7)
